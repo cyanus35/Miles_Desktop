@@ -1,0 +1,38 @@
+﻿Miles Desktop 포터블 버전
+========================
+
+설치하지 않고 이 폴더에서 바로 쓰는 버전입니다.
+
+1. Miles_Desktop.exe를 실행하세요. 실행 파일 세 개는 같은 폴더에 함께 있어야 합니다.
+   "Windows의 PC 보호" 창이 뜨면 [추가 정보] → [실행]을 누르면 됩니다.
+2. 다른 기기에 연결하려면 [다른 기기에 연결] 탭에서 기기를 고르고, 상대 기기의 접속 키를 입력하면 됩니다.
+3. 이 PC를 공유하려면 [이 기기 공유] 탭의 스위치를 켜세요. 관리자 권한을 한 번 묻고 나서 공유가 시작됩니다.
+   접속 키는 처음 켤 때 만들어지고, 같은 화면에서 확인할 수 있습니다.
+
+포터블 버전은 로그인할 때 자동으로 켜지지 않습니다. 자동으로 켜지게 하고 싶다면 설치 버전을 쓰거나,
+관리자 PowerShell에서 이 폴더의 install-autostart.ps1을 실행하세요. 되돌릴 때는 uninstall-autostart.ps1을 실행하면 됩니다.
+
+언어, 테마, 저장한 기기 같은 설정은 %LOCALAPPDATA%\Miles_Desktop에 저장됩니다.
+한 PC에서 설치 버전과 포터블 버전을 같이 쓰지는 마세요.
+
+자세한 사용법: https://github.com/cyanus35/Miles_Desktop
+
+
+Miles Desktop portable
+======================
+
+This version runs straight from this folder, no installation needed.
+
+1. Run Miles_Desktop.exe. Keep the three .exe files together in the same folder.
+   If "Windows protected your PC" appears, click [More info] → [Run anyway].
+2. To connect to another device, pick it on the "Connect to a device" tab and enter its access key.
+3. To share this PC, turn on the switch on the "Share this device" tab. Windows asks for admin rights once, then sharing starts.
+   The access key is created the first time and shown on the same screen.
+
+The portable version doesn't start on its own when you sign in. For that, use the installer, or run
+install-autostart.ps1 from this folder in an admin PowerShell. Run uninstall-autostart.ps1 to undo it.
+
+Settings such as language, theme and saved devices are kept in %LOCALAPPDATA%\Miles_Desktop.
+Don't use the installed and the portable version on the same PC.
+
+More: https://github.com/cyanus35/Miles_Desktop

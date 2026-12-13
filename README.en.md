@@ -1,0 +1,206 @@
+# Miles Desktop
+
+[한국어](README.md) · [Download](../../releases/latest) · [Changelog](CHANGELOG.md)
+
+Miles Desktop is a small remote desktop app for getting from one of your own devices to another.
+Use the PC in the other room from your laptop, or drive a Windows machine from your Mac.
+
+The same app works in both directions. You can share this device so your other devices can connect to it, or connect out to one of them.
+It only sends what you actually need: the screen, keyboard, mouse and text clipboard. Keeping it to that is what keeps it light.
+
+- Runs on Windows 10/11 and macOS (Intel and Apple silicon), in any combination: Windows to Windows, Mac to Mac, or across.
+- Only the parts of the screen that change are sent, so an idle screen costs almost nothing.
+- Every connection is encrypted with an access key.
+- Available in English, 한국어, 中文, 日本語, Русский, Español, Deutsch and Français.
+
+| | Windows | macOS |
+|---|---|---|
+| Connect to a device | ✓ | ✓ |
+| Share this device | ✓ | ✓ (macOS 12.3 or later) |
+
+## Download
+
+Grab the files from the [Releases](../../releases/latest) page.
+
+- **setup.exe**: the Windows installer. Most people want this one.
+- **portable.zip**: unzip and run, no installation.
+- **macOS**: there's no prebuilt app yet, so you build it from source. See [macOS](#macos) below.
+
+The app isn't code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info → Run anyway**.
+
+## Before you start: Tailscale
+
+Your devices need to be able to reach each other. The easiest way is [Tailscale](https://tailscale.com/download), a free VPN.
+Install it on each device and sign in with the same account. Your devices can then reach each other from anywhere, with no router setup, and they show up in Miles Desktop's device list on their own.
+
+If you only use it inside one home or office network, you can skip Tailscale and connect by IP address.
+
+## Windows
+
+### Installer
+
+Run setup.exe and follow along. You'll be asked about two options:
+
+- **Let other devices control this PC** (on by default): starts sharing when you sign in, and adds a firewall rule that only lets in connections from Tailscale and your local network. Turn it off if this PC will only connect out.
+- **Do not sleep while plugged in**: keeps the PC awake while you use it remotely.
+
+The first install creates an access key. You'll find it, with a copy button, on the **Share this device** tab.
+
+To update, just run the newer setup.exe. Your access key and settings stay put.
+To remove the app, go to **Settings → Apps → Installed apps** and uninstall Miles Desktop.
+
+### Portable
+
+Unzip it anywhere and run `Miles_Desktop.exe`. Connecting to other devices works right away.
+To share this PC, turn on the **Share this device** switch. Windows asks for admin rights once, and then sharing starts.
+
+The portable version doesn't start on its own when you sign in. If you want that, use the installer, or run `install-autostart.ps1` from the same folder in an admin PowerShell.
+Don't run the installed and the portable version on the same PC.
+
+### Settings worth changing on the shared PC
+
+The Windows lock screen and UAC prompts can't be seen or controlled by remote tools.
+If the PC locks while you're away, someone has to unlock it in person, so on the PC you share it's worth doing this:
+
+- In **Settings → Accounts → Sign-in options**, set "If you've been away, when should Windows require you to sign in again?" to **Never**, and turn off Dynamic lock
+- Turn off the screen saver, or untick "On resume, display logon screen"
+- Avoid pressing Win+L during a remote session
+
+After a restart, nobody can connect until someone signs in. If you need the PC reachable right after a reboot, Sysinternals Autologon can sign in automatically.
+Just keep in mind that anyone sitting at the PC can then use it.
+
+## macOS
+
+There's no prebuilt Mac app yet, so build it in Terminal. The first build takes a few minutes.
+
+```bash
+git clone https://github.com/cyanus35/Miles_Desktop.git
+cd Miles_Desktop
+bash build-mac.sh
+```
+
+If the Xcode command line tools are missing, macOS offers to install them. Run the same command again afterwards. If Rust is missing, the script installs it for you.
+When it's done, you'll have `~/Applications/Miles Desktop.app`, and it opens right away.
+
+To share your Mac, turn on the **Share this device** switch and allow the two permissions macOS asks for:
+
+- **System Settings → Privacy & Security → Screen & System Audio Recording**
+- **System Settings → Privacy & Security → Accessibility**
+
+After granting them, restart sharing once from Terminal:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
+```
+
+Rebuilding the app sometimes resets these permissions. If that happens, remove the old entries in System Settings and allow them again.
+
+## Connecting
+
+1. On the **Connect to a device** tab, click **Connect** next to the device you want. If it's not in the list, enter its address at the bottom.
+2. The first time, enter the other device's access key. Save it and you won't be asked again.
+3. The remote screen opens in its own window.
+
+Only one person can control a device at a time. If someone is already using it, you wait, and you're connected automatically once they're done.
+A device that's being controlled can't connect out at the same time. Two devices controlling each other would show screens inside screens forever.
+
+If the connection drops for a moment, the remote window reconnects on its own.
+
+### Shortcuts
+
+In the remote window, hold **Ctrl + Alt + Win** on Windows or **Control + Option + Command** on a Mac, then press:
+
+- **F**: full screen
+- **M**: next monitor (when the other PC has more than one)
+- **Q**: close the remote window
+
+### Using Windows from a Mac
+
+Keys are sent by their position on the keyboard, so whatever input source your Mac uses, the Windows side behaves normally. The keys map like this:
+
+| Mac | Windows |
+|---|---|
+| Control | Ctrl (copy and paste with Control+C / Control+V) |
+| Option | Alt |
+| Left Command + another key | Win + that key (Command on its own is ignored) |
+| Right Command | Korean/English toggle |
+| Control + Esc | Start menu |
+| Fn + arrow keys | Home / End / Page Up / Page Down |
+
+Shortcuts the Mac grabs first, like Command+Tab and Command+Space, don't reach Windows.
+If you'd rather copy and paste with Command+C and Command+V, put `command_key = ctrl` in `client.conf`.
+
+### Using Windows from Windows
+
+While the remote window is in front, keys like Win, Alt+Tab and Alt+F4 go to the other PC. Ctrl+Alt+Del always stays on your own PC.
+
+### Clipboard
+
+Text can be copied and pasted in both directions. Text you copy locally is passed to the other side when you click into the remote window.
+
+### If the text looks small
+
+The remote screen is scaled down to fit the window. If text feels small, go full screen, or raise **Settings → System → Display → Scale** on the remote Windows PC to 150% or more. Raising the scale helps the most.
+
+## Settings
+
+The defaults work fine for most people, but you can tune things in the config files.
+
+**Sharing side: `Miles_Desktop_Host.conf`**, in the install folder on Windows or `~/Library/Application Support/Miles_Desktop` on a Mac.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `listen` | `0.0.0.0:47800` | Address and port to accept connections on |
+| `key` | generated | The access key. Make a new one with `Miles_Desktop_Host --new-key` |
+| `max_fps` | `60` | Frame rate limit |
+| `bitrate_kbps` | `20000` | Picture quality. Try around `8000` on a slow connection |
+| `downscale` | `auto` | Scaling. `auto` halves the picture only on 4K or larger screens |
+| `clipboard` | `true` | Clipboard sync |
+| `ctrl_as_command` | `false` | (Mac) treat the other side's Ctrl as Command |
+
+Changes take effect when sharing restarts. Signing out and back in also works.
+
+**Remote window: `client.conf`** is optional. Create it in `%APPDATA%\Miles_Desktop` on Windows or `~/.config/miles_desktop` on a Mac.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `command_key` | `win` | (Mac) send Command as `win` or `ctrl` |
+| `right_command_hangul` | `true` | (Mac) right Command toggles Korean/English |
+| `capture_system_keys` | `true` | (Windows) send Win, Alt+Tab and similar keys to the other PC |
+| `scroll_speed` | `1.0` | Scroll speed |
+| `fullscreen` | `false` | Start in full screen |
+
+## Troubleshooting
+
+- **Connection refused**: check that sharing is on at the other end, and that the address and port are right.
+- **Timed out**: make sure Tailscale is running on both devices. With the portable version, Windows Firewall may be blocking it.
+- **Authentication failed**: double-check the access key. After five wrong tries in a row, connections are blocked for a minute.
+- **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt.
+- **Typing doesn't work in some windows**: those windows run as administrator. Using the installer on the shared PC fixes this.
+- **"No route to host" on a Mac**: allow Miles Desktop under **System Settings → Privacy & Security → Local Network**.
+- **The remote window closes right away**: the reason shows up in the dashboard's activity list.
+
+You can open the sharing log from the dashboard's **Log** button.
+
+## Building
+
+You'll need Rust and NASM (`winget install NASM.NASM`). It builds without NASM, but video encoding gets noticeably slower.
+
+```powershell
+cargo build --release -p miles-panel -p miles-host -p miles-client
+cargo test --workspace
+```
+
+`packaging\build-release.ps1` builds the installer and the portable zip (it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)). The release steps are in [docs/RELEASING.md](docs/RELEASING.md).
+
+The folders:
+
+- `common`: protocol, encryption, config files
+- `host`: the sharing side, which sends the screen and takes input
+- `client`: the remote window
+- `panel`: the dashboard
+- `packaging`: Windows installer and release script
+
+## License
+
+MIT. See [LICENSE](LICENSE).
