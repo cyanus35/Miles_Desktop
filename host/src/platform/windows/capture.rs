@@ -1,0 +1,360 @@
+//! DXGI Desktop Duplication 기반 화면 캡처.
+//!
+//! - 변경이 있을 때만 프레임을 받는다 (정지 화면이면 CPU/GPU 사용 0에 가까움)
+//! - 변경 영역(dirty/move rect)을 누적해, 인코딩 시 바뀐 부분만 CPU로 읽어온다
+//! - 마우스 커서는 영상에 합성하지 않고 모양/표시 여부만 따로 전달한다
+
+use std::mem::size_of;
+
+use windows::core::Interface;
+use windows::Win32::Foundation::{HMODULE, RECT};
+
+use crate::types::{CaptureError, Dirty, FrameEvent, IRect};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
+    D3D_FEATURE_LEVEL_11_1,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
+    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+};
+
+#[derive(Clone)]
+pub struct Monitor {
+    pub adapter: IDXGIAdapter1,
+    pub output: IDXGIOutput1,
+    /// 가상 데스크톱 좌표계에서의 위치 (물리 픽셀)
+    pub rect: IRect,
+    pub name: String,
+}
+
+fn irect(r: RECT) -> IRect {
+    IRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+impl From<windows::core::Error> for CaptureError {
+    fn from(e: windows::core::Error) -> Self {
+        CaptureError::Other(e.to_string())
+    }
+}
+
+/// 데스크톱에 연결된 모니터 목록. 주 모니터(0,0)가 먼저, 나머지는 왼쪽→오른쪽 순.
+pub fn enumerate_monitors() -> Result<Vec<Monitor>, String> {
+    enumerate().map_err(|e| e.to_string())
+}
+
+fn enumerate() -> windows::core::Result<Vec<Monitor>> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
+    let mut list = Vec::new();
+    let mut ai = 0;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(ai) } {
+        let mut oi = 0;
+        while let Ok(output) = unsafe { adapter.EnumOutputs(oi) } {
+            if let Ok(desc) = unsafe { output.GetDesc() } {
+                if desc.AttachedToDesktop.as_bool() {
+                    if let Ok(o1) = output.cast::<IDXGIOutput1>() {
+                        let end = desc.DeviceName.iter().position(|&c| c == 0).unwrap_or(desc.DeviceName.len());
+                        let name = String::from_utf16_lossy(&desc.DeviceName[..end]);
+                        list.push(Monitor { adapter: adapter.clone(), output: o1, rect: irect(desc.DesktopCoordinates), name });
+                    }
+                }
+            }
+            oi += 1;
+        }
+        ai += 1;
+    }
+    list.sort_by_key(|m| (!(m.rect.left == 0 && m.rect.top == 0), m.rect.left, m.rect.top));
+    Ok(list)
+}
+
+/// 모든 모니터를 감싸는 가상 데스크톱 영역.
+pub fn virtual_desktop(monitors: &[Monitor]) -> IRect {
+    crate::types::bounding(monitors.iter().map(|m| m.rect))
+}
+
+pub struct PointerShape {
+    /// DXGI_OUTDUPL_POINTER_SHAPE_TYPE (1=흑백, 2=컬러, 4=마스크 컬러)
+    pub kind: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub hot_x: u32,
+    pub hot_y: u32,
+    pub data: Vec<u8>,
+}
+
+/// 캡처 시작. Windows 는 원본 크기로만 캡처한다 (축소는 변환 단계에서). 반환: (캡처, 1)
+pub fn open(m: &Monitor, _div: u32) -> Result<(Capturer, u32), String> {
+    Capturer::new(m).map(|c| (c, 1))
+}
+
+pub struct Capturer {
+    _device: ID3D11Device,
+    ctx: ID3D11DeviceContext,
+    dup: IDXGIOutputDuplication,
+    latest: Option<ID3D11Texture2D>,
+    staging: Option<ID3D11Texture2D>,
+    pub width: u32,
+    pub height: u32,
+    full_dirty: bool,
+    dirty: Vec<IRect>,
+    move_buf: Vec<DXGI_OUTDUPL_MOVE_RECT>,
+    rect_buf: Vec<RECT>,
+    shape_buf: Vec<u8>,
+}
+
+impl Capturer {
+    pub fn new(m: &Monitor) -> Result<Self, String> {
+        Self::create(m).map_err(|e| e.to_string())
+    }
+
+    fn create(m: &Monitor) -> windows::core::Result<Self> {
+        let mut device: Option<ID3D11Device> = None;
+        let mut ctx: Option<ID3D11DeviceContext> = None;
+        let levels: [D3D_FEATURE_LEVEL; 4] =
+            [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+        let adapter: IDXGIAdapter = m.adapter.cast()?;
+        unsafe {
+            D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+            )?;
+        }
+        let device = device.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+        let ctx = ctx.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+        let dup = unsafe { m.output.DuplicateOutput(&device)? };
+        let desc = unsafe { dup.GetDesc() };
+        Ok(Capturer {
+            _device: device,
+            ctx,
+            dup,
+            latest: None,
+            staging: None,
+            width: desc.ModeDesc.Width,
+            height: desc.ModeDesc.Height,
+            full_dirty: true,
+            dirty: Vec::new(),
+            move_buf: Vec::new(),
+            rect_buf: Vec::new(),
+            shape_buf: Vec::new(),
+        })
+    }
+
+    pub fn has_image(&self) -> bool {
+        self.latest.is_some()
+    }
+
+    pub fn has_dirty(&self) -> bool {
+        self.latest.is_some() && (self.full_dirty || !self.dirty.is_empty())
+    }
+
+    pub fn take_dirty(&mut self) -> Dirty {
+        let d = Dirty { full: self.full_dirty, rects: std::mem::take(&mut self.dirty) };
+        self.full_dirty = false;
+        d
+    }
+
+    /// 다음 화면 변경을 최대 `timeout_ms` 동안 기다린다. 변경이 없으면 `Ok(None)`.
+    pub fn acquire(&mut self, timeout_ms: u32) -> Result<Option<FrameEvent>, CaptureError> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut res: Option<IDXGIResource> = None;
+        if let Err(e) = unsafe { self.dup.AcquireNextFrame(timeout_ms, &mut info, &mut res) } {
+            let code = e.code();
+            if code == DXGI_ERROR_WAIT_TIMEOUT {
+                return Ok(None);
+            }
+            if code == DXGI_ERROR_ACCESS_LOST || code == DXGI_ERROR_INVALID_CALL {
+                return Err(CaptureError::AccessLost);
+            }
+            return Err(e.into());
+        }
+        let result = self.process_frame(&info, res);
+        unsafe {
+            let _ = self.dup.ReleaseFrame();
+        }
+        result.map(Some)
+    }
+
+    fn process_frame(
+        &mut self,
+        info: &DXGI_OUTDUPL_FRAME_INFO,
+        res: Option<IDXGIResource>,
+    ) -> Result<FrameEvent, CaptureError> {
+        let mut ev = FrameEvent::default();
+        if info.LastPresentTime != 0 {
+            if let Some(res) = res {
+                let tex: ID3D11Texture2D = res.cast()?;
+                self.ensure_textures(&tex)?;
+                unsafe { self.ctx.CopyResource(self.latest.as_ref().unwrap(), &tex) };
+                self.collect_dirty(info.TotalMetadataBufferSize)?;
+                ev.image_updated = true;
+            }
+        }
+        if info.LastMouseUpdateTime != 0 {
+            let p = info.PointerPosition;
+            ev.pointer = Some((p.Position.x, p.Position.y, p.Visible.as_bool()));
+        }
+        if info.PointerShapeBufferSize > 0 {
+            self.shape_buf.resize(info.PointerShapeBufferSize as usize, 0);
+            let mut required = 0u32;
+            let mut si = DXGI_OUTDUPL_POINTER_SHAPE_INFO::default();
+            let ok = unsafe {
+                self.dup.GetFramePointerShape(
+                    self.shape_buf.len() as u32,
+                    self.shape_buf.as_mut_ptr().cast(),
+                    &mut required,
+                    &mut si,
+                )
+            };
+            if ok.is_ok() {
+                let n = (required as usize).min(self.shape_buf.len());
+                ev.shape = super::pointer::to_rgba(&PointerShape {
+                    kind: si.Type,
+                    width: si.Width,
+                    height: si.Height,
+                    pitch: si.Pitch,
+                    hot_x: si.HotSpot.x.max(0) as u32,
+                    hot_y: si.HotSpot.y.max(0) as u32,
+                    data: self.shape_buf[..n].to_vec(),
+                });
+            }
+        }
+        Ok(ev)
+    }
+
+    fn ensure_textures(&mut self, src: &ID3D11Texture2D) -> windows::core::Result<()> {
+        let mut sd = D3D11_TEXTURE2D_DESC::default();
+        unsafe { src.GetDesc(&mut sd) };
+        if let Some(latest) = &self.latest {
+            let mut ld = D3D11_TEXTURE2D_DESC::default();
+            unsafe { latest.GetDesc(&mut ld) };
+            if ld.Width == sd.Width && ld.Height == sd.Height && ld.Format == sd.Format {
+                return Ok(());
+            }
+        }
+        let base = D3D11_TEXTURE2D_DESC {
+            Width: sd.Width,
+            Height: sd.Height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: sd.Format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: 0,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..base
+        };
+        let mut latest = None;
+        let mut staging = None;
+        unsafe {
+            self._device.CreateTexture2D(&base, None, Some(&mut latest))?;
+            self._device.CreateTexture2D(&staging_desc, None, Some(&mut staging))?;
+        }
+        self.latest = latest;
+        self.staging = staging;
+        self.width = sd.Width;
+        self.height = sd.Height;
+        self.full_dirty = true;
+        self.dirty.clear();
+        Ok(())
+    }
+
+    fn collect_dirty(&mut self, total: u32) -> windows::core::Result<()> {
+        if self.full_dirty {
+            return Ok(());
+        }
+        if total == 0 {
+            self.full_dirty = true;
+            return Ok(());
+        }
+        let total = total as usize;
+        // move rect: 이동된 목적지 영역을 변경 영역으로 취급
+        self.move_buf.resize(total / size_of::<DXGI_OUTDUPL_MOVE_RECT>() + 1, DXGI_OUTDUPL_MOVE_RECT::default());
+        let mut used = 0u32;
+        unsafe {
+            self.dup.GetFrameMoveRects(
+                (self.move_buf.len() * size_of::<DXGI_OUTDUPL_MOVE_RECT>()) as u32,
+                self.move_buf.as_mut_ptr(),
+                &mut used,
+            )?;
+        }
+        let n_moves = used as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>();
+        for mv in &self.move_buf[..n_moves] {
+            self.dirty.push(irect(mv.DestinationRect));
+        }
+        self.rect_buf.resize(total / size_of::<RECT>() + 1, RECT::default());
+        let mut used = 0u32;
+        unsafe {
+            self.dup.GetFrameDirtyRects(
+                (self.rect_buf.len() * size_of::<RECT>()) as u32,
+                self.rect_buf.as_mut_ptr(),
+                &mut used,
+            )?;
+        }
+        let n_rects = used as usize / size_of::<RECT>();
+        self.dirty.extend(self.rect_buf[..n_rects].iter().map(|r| irect(*r)));
+        if self.dirty.len() > 96 {
+            self.full_dirty = true;
+            self.dirty.clear();
+        }
+        Ok(())
+    }
+
+    /// 지정한 영역(원본 픽셀 좌표)만 GPU→CPU로 복사한 뒤 매핑된 BGRA 이미지로 `f` 호출.
+    pub fn readback<R>(
+        &mut self,
+        full: bool,
+        regions: &[IRect],
+        f: impl FnOnce(&[u8], usize) -> R,
+    ) -> Result<R, String> {
+        self.read(full, regions, f).map_err(|e| e.to_string())
+    }
+
+    fn read<R>(&mut self, full: bool, regions: &[IRect], f: impl FnOnce(&[u8], usize) -> R) -> windows::core::Result<R> {
+        let latest = self.latest.as_ref().expect("latest texture");
+        let staging = self.staging.as_ref().expect("staging texture");
+        unsafe {
+            if full {
+                self.ctx.CopyResource(staging, latest);
+            } else {
+                for r in regions {
+                    let b = D3D11_BOX {
+                        left: r.left as u32,
+                        top: r.top as u32,
+                        front: 0,
+                        right: r.right as u32,
+                        bottom: r.bottom as u32,
+                        back: 1,
+                    };
+                    self.ctx.CopySubresourceRegion(staging, 0, r.left as u32, r.top as u32, 0, latest, 0, Some(&b));
+                }
+            }
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let pitch = mapped.RowPitch as usize;
+            let data = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * self.height as usize);
+            let r = f(data, pitch);
+            self.ctx.Unmap(staging, 0);
+            Ok(r)
+        }
+    }
+}

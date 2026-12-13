@@ -1,0 +1,44 @@
+[package]
+name = "miles-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Miles Desktop 호스트 (Windows, macOS): 화면 캡처 + H.264 인코딩 + 입력 주입"
+
+[[bin]]
+name = "Miles_Desktop_Host"
+path = "src/main.rs"
+
+[dependencies]
+miles-common = { path = "../common" }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# macOS: ScreenCaptureKit · VideoToolbox · CGEvent · NSPasteboard 는 시스템 프레임워크를 직접 호출한다
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject"] }
+block2 = "0.6"

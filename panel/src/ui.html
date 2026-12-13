@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miles Desktop</title>
+<style>
+:root {
+  --bg: #0C0B0F;
+  --card: #141318;
+  --point: #282333;
+  --point-hi: #322E3A;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.12);
+  --text: #F4F4F6;
+  --muted: #A3A1AA;
+  --faint: #6C6973;
+  --green: #3DD68C;
+  --green-soft: rgba(61, 214, 140, 0.13);
+  --red: #FF5D6C;
+  --red-soft: rgba(255, 93, 108, 0.13);
+  --red-line: rgba(255, 93, 108, 0.35);
+  --green-line: rgba(61, 214, 140, 0.4);
+  --well: rgba(0, 0, 0, 0.22);
+  --well-2: rgba(0, 0, 0, 0.18);
+  --well-3: rgba(0, 0, 0, 0.14);
+  --well-input: rgba(0, 0, 0, 0.25);
+  --focus: rgba(255, 255, 255, 0.35);
+  --primary-hi: #FFFFFF;
+  --scrim: rgba(4, 4, 6, 0.66);
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 12px 30px rgba(0, 0, 0, 0.35);
+  --radius: 16px;
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+    "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: "SF Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: dark;
+}
+/* 중국어·일본어: 한자를 그 언어의 글꼴로 (한국어 글꼴로 그리면 글자 모양이 다르다) */
+:root:lang(zh) {
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+:root:lang(ja) {
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo UI", sans-serif;
+}
+/* 라이트 테마: 같은 구성, 밝은 바탕 */
+:root[data-theme="light"] {
+  --bg: #F4F4F7;
+  --card: #FFFFFF;
+  --point: #ECEAF1;
+  --point-hi: #E2DFE9;
+  --line: rgba(23, 21, 28, 0.08);
+  --line-2: rgba(23, 21, 28, 0.14);
+  --text: #17151C;
+  --muted: #5C5964;
+  --faint: #8D8A95;
+  --green: #11995A;
+  --green-soft: rgba(17, 153, 90, 0.12);
+  --red: #E0364A;
+  --red-soft: rgba(224, 54, 74, 0.10);
+  --red-line: rgba(224, 54, 74, 0.38);
+  --green-line: rgba(17, 153, 90, 0.42);
+  --well: rgba(23, 21, 28, 0.04);
+  --well-2: rgba(23, 21, 28, 0.03);
+  --well-3: rgba(23, 21, 28, 0.025);
+  --well-input: #FFFFFF;
+  --focus: rgba(23, 21, 28, 0.38);
+  --primary-hi: #000000;
+  --scrim: rgba(23, 21, 28, 0.32);
+  --shadow: 0 24px 60px rgba(23, 21, 28, 0.16);
+  --shadow-sm: 0 12px 30px rgba(23, 21, 28, 0.12);
+  color-scheme: light;
+}
+body, .card, .modal, .btn, .chip, .seg, .input, footer, .top { transition: background-color .2s, color .2s, border-color .2s; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:disabled { cursor: default; }
+input { font: inherit; color: inherit; }
+.ico { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); letter-spacing: 0.02em; }
+
+/* ── 레이아웃 ── */
+.app { height: 100%; display: flex; flex-direction: column; opacity: 0; transition: opacity .35s ease; }
+.app.ready { opacity: 1; }
+.top {
+  flex: none; height: 68px; padding: 0 28px;
+  display: flex; align-items: center; gap: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 11px; font-weight: 650; font-size: 15px; letter-spacing: -0.02em; min-width: 170px; }
+.mark {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--point); border: 1px solid var(--line-2);
+}
+.mark .ico { width: 17px; height: 17px; }
+.seg { display: flex; padding: 4px; gap: 2px; background: var(--well); border: 1px solid var(--line); border-radius: 12px; margin: 0 auto; }
+.seg button {
+  height: 34px; padding: 0 18px; border-radius: 9px; color: var(--muted); font-weight: 550;
+  display: flex; align-items: center; gap: 8px; transition: background .15s, color .15s;
+}
+.seg button .ico { width: 16px; height: 16px; }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--point); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+.meta { display: flex; align-items: center; gap: 8px; min-width: 170px; justify-content: flex-end; }
+/* 언어 선택 */
+.lang { position: relative; }
+.lang-btn {
+  height: 32px; padding: 0 10px 0 8px; border-radius: 9px; display: flex; align-items: center; gap: 6px;
+  color: var(--muted); font-size: 12.5px; font-weight: 550; white-space: nowrap; transition: background .15s, color .15s;
+}
+.lang-btn .ico { width: 16px; height: 16px; }
+.lang-btn:hover, .lang-btn[aria-expanded="true"] { background: var(--point); color: var(--text); }
+.lang-btn:focus-visible, .menu button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.menu {
+  position: absolute; top: 40px; right: 0; min-width: 176px; padding: 6px; z-index: 15;
+  background: var(--card); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-sm);
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .14s, transform .14s;
+}
+.menu.show { opacity: 1; transform: none; pointer-events: auto; }
+.menu button {
+  width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; gap: 10px;
+  font-size: 13.5px; color: var(--text); text-align: left;
+}
+.menu button:hover { background: var(--point); }
+.menu button .code { margin-left: auto; color: var(--faint); font-size: 11.5px; font-family: var(--mono); letter-spacing: 0.04em; }
+.menu button .ico { width: 15px; height: 15px; color: var(--green); visibility: hidden; }
+.menu button.on .ico { visibility: visible; }
+.menu button:lang(zh) { font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+.menu button:lang(ja) { font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo UI", sans-serif; }
+/* 창이 좁을 때(긴 언어): 머리줄을 줄인다 */
+@media (max-width: 1080px) {
+  .top { gap: 16px; padding: 0 22px; }
+  .brand { min-width: 0; }
+  .meta { min-width: 0; }
+  .seg button { padding: 0 13px; }
+}
+.chip {
+  height: 30px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px;
+  background: var(--point); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; white-space: nowrap;
+}
+.chip b { color: var(--text); font-weight: 600; }
+main { flex: 1; min-height: 0; overflow: auto; padding: 24px 28px 28px; }
+main::-webkit-scrollbar { width: 10px; }
+main::-webkit-scrollbar-thumb { background: var(--point); border-radius: 10px; border: 3px solid var(--bg); }
+.tab { display: none; }
+.tab.on { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 18px; align-items: start; animation: fade .25s ease; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+
+/* ── 카드 ── */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.card-h { display: flex; align-items: center; gap: 10px; padding: 18px 20px 0; }
+.card-h h2 { font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.card-h .right { margin-left: auto; color: var(--faint); font-size: 12px; }
+.card-b { padding: 14px 20px 20px; }
+
+/* 상태 표시 (ON 초록 / OFF 빨강) */
+.led { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; display: inline-block; }
+.led.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.led.off { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.led.busy { background: var(--text); animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+.pill {
+  display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 11px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.08em; background: var(--point); color: var(--muted);
+}
+.pill.on { background: var(--green-soft); color: var(--green); }
+.pill.off { background: var(--red-soft); color: var(--red); }
+.pill.on .led { box-shadow: none; }
+.pill.off .led { box-shadow: none; }
+
+/* ── 이 기기 공유: 상태 카드 ── */
+.hero { padding: 26px 26px 24px; min-height: 420px; display: flex; flex-direction: column; }
+.hero-top { display: flex; align-items: flex-start; gap: 20px; }
+.hero-top .txt { flex: 1; min-width: 0; }
+.hero h1 { font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -0.035em; margin: 14px 0 6px; }
+.hero p.sub { color: var(--muted); font-size: 14px; }
+.switch {
+  flex: none; width: 74px; height: 40px; border-radius: 999px; position: relative; margin-top: 2px;
+  background: var(--red-soft); box-shadow: inset 0 0 0 1px var(--red-line); transition: background .2s, box-shadow .2s;
+}
+.switch span {
+  position: absolute; top: 5px; left: 5px; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--red); transition: transform .22s cubic-bezier(.3, .7, .3, 1), background .2s;
+}
+.switch.on { background: var(--green-soft); box-shadow: inset 0 0 0 1px var(--green-line); }
+.switch.on span { transform: translateX(34px); background: var(--green); }
+.switch.busy span { background: var(--text); opacity: .6; }
+.switch:disabled { opacity: .35; }
+.switch:focus-visible, .btn:focus-visible, .seg button:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+
+.hero-body { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); flex: 1; display: flex; flex-direction: column; }
+.who { display: flex; align-items: center; gap: 14px; }
+.who-ic { width: 46px; height: 46px; border-radius: 13px; background: var(--point); display: grid; place-items: center; border: 1px solid var(--line); }
+.who-ic .ico { width: 22px; height: 22px; }
+.who-name { font-size: 17px; font-weight: 650; letter-spacing: -0.02em; }
+.who-sub { color: var(--muted); font-size: 13px; }
+.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 20px; }
+.metric { background: var(--well-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.metric .k { color: var(--faint); font-size: 12px; }
+.metric .v { font-size: 22px; font-weight: 650; letter-spacing: -0.03em; margin-top: 2px; }
+.metric .v small { font-size: 12px; color: var(--muted); font-weight: 500; margin-left: 3px; letter-spacing: 0; }
+.spark { margin-top: 14px; height: 92px; position: relative; }
+.spark svg { width: 100%; height: 100%; display: block; }
+.spark .lbl { position: absolute; top: 0; left: 0; font-size: 12px; color: var(--faint); }
+.queue { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+.tag { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 7px; background: var(--point); color: var(--muted); font-size: 12px; font-weight: 550; }
+.idle { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; color: var(--muted); }
+.idle b { color: var(--text); font-weight: 600; font-size: 15px; }
+.idle span b { font-size: 14px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+.step { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--well-3); }
+.step i { font-style: normal; color: var(--faint); font-size: 12px; font-weight: 600; }
+.step div { color: var(--text); font-size: 13px; margin-top: 4px; line-height: 1.45; }
+
+/* ── 정보 목록 ── */
+.kv { display: flex; flex-direction: column; }
+.kv-row { display: flex; align-items: center; gap: 10px; min-height: 46px; border-top: 1px solid var(--line); }
+.kv-row:first-child { border-top: 0; }
+.kv-row .k { color: var(--muted); min-width: 74px; max-width: 42%; flex: none; font-size: 13px; padding-right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv-row .v { flex: 1; min-width: 0; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: var(--muted); transition: background .15s, color .15s; flex: none; }
+.icon-btn:hover { background: var(--point); color: var(--text); }
+.icon-btn .ico { width: 16px; height: 16px; }
+.hint { color: var(--faint); font-size: 12.5px; margin-top: 12px; line-height: 1.55; }
+.hint b { color: var(--muted); }
+.btn-row { display: flex; gap: 8px; margin-top: 14px; }
+
+/* ── 버튼 ── */
+.btn {
+  height: 38px; padding: 0 16px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font-weight: 600; font-size: 13.5px; transition: background .15s, opacity .15s, color .15s; white-space: nowrap;
+}
+.btn .ico { width: 16px; height: 16px; }
+.btn.primary { background: var(--text); color: var(--bg); }
+.btn.primary:hover { background: var(--primary-hi); }
+.btn.ghost { background: var(--point); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.btn.ghost:hover { background: var(--point-hi); }
+.btn.danger { background: transparent; color: var(--red); box-shadow: inset 0 0 0 1px var(--red-line); }
+.btn.danger:hover { background: var(--red-soft); }
+.btn.sm { height: 32px; padding: 0 13px; font-size: 13px; border-radius: 9px; }
+.btn:disabled { opacity: .35; }
+.btn.flex { flex: 1; }
+
+/* ── 다른 기기에 연결 ── */
+.list { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.row .ic { width: 40px; height: 40px; border-radius: 11px; background: var(--point); display: grid; place-items: center; flex: none; border: 1px solid var(--line); }
+.row .main { flex: 1; min-width: 0; }
+.row .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.row .name span.n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .sub { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 7px; margin-top: 1px; white-space: nowrap; overflow: hidden; }
+.row .sub .led { width: 7px; height: 7px; }
+.row .sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .sub > span.t { flex: 0 1000 auto; color: var(--faint); } /* 좁으면 경과 시간이 먼저 줄어든다 */
+.row .acts { display: flex; gap: 6px; align-items: center; flex: none; }
+.row.dim .name, .row.dim .ic { opacity: .55; }
+.section-label { color: var(--faint); font-size: 12px; font-weight: 600; margin: 18px 0 2px; }
+.direct { display: flex; gap: 8px; margin-top: 6px; }
+.input {
+  height: 40px; padding: 0 13px; border-radius: 10px; background: var(--well-input); border: 1px solid var(--line-2);
+  outline: none; min-width: 0; flex: 1; transition: border-color .15s; user-select: text; -webkit-user-select: text;
+}
+.input:focus { border-color: var(--focus); }
+.input::placeholder { color: var(--faint); }
+.empty { color: var(--faint); font-size: 13px; padding: 18px 0 6px; line-height: 1.6; }
+
+/* 활동 */
+.ev { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ev:first-child { border-top: 0; }
+.ev .led { margin-top: 7px; width: 7px; height: 7px; }
+.ev .led.on, .ev .led.off { box-shadow: none; }
+.ev-m { flex: 1; min-width: 0; font-size: 13px; color: var(--text); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.ev-m b { font-weight: 600; }
+.ev-t { color: var(--faint); font-size: 12px; margin-top: 1px; }
+.scroll { max-height: 300px; overflow: auto; margin-right: -8px; padding-right: 8px; }
+.scroll::-webkit-scrollbar { width: 6px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--point); border-radius: 6px; }
+
+/* ── 모달 / 알림 ── */
+.scrim {
+  position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center;
+  opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 10;
+}
+.scrim.show { opacity: 1; pointer-events: auto; }
+.modal {
+  width: 420px; max-width: calc(100% - 40px); background: var(--card); border: 1px solid var(--line-2); border-radius: 18px;
+  padding: 24px; transform: translateY(6px) scale(.98); transition: transform .2s; box-shadow: var(--shadow);
+}
+.scrim.show .modal { transform: none; }
+.modal h3 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+.modal p { color: var(--muted); margin-top: 8px; font-size: 13.5px; line-height: 1.6; }
+.modal p b { color: var(--text); }
+.modal .input { width: 100%; margin-top: 16px; font-size: 15px; height: 44px; }
+.check { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--green); }
+.modal .acts { display: flex; gap: 8px; margin-top: 22px; justify-content: flex-end; }
+.toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  background: var(--point); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 16px;
+  display: flex; align-items: center; gap: 9px; font-size: 13.5px; transition: opacity .2s, transform .2s; z-index: 20;
+  box-shadow: var(--shadow-sm); max-width: 70%;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.err .ico { color: var(--red); }
+.toast .ico { color: var(--green); }
+footer { flex: none; height: 34px; padding: 0 28px; display: flex; align-items: center; color: var(--faint); font-size: 12px; border-top: 1px solid var(--line); gap: 14px; }
+footer .sp { flex: 1; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.8"/><path d="M2 19h20"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M12 13V7M9.5 9.5 12 7l2.5 2.5"/></symbol>
+    <symbol id="i-connect" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M9 10h6M12.5 7.5 15 10l-2.5 2.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2.5 2.5M14 9l2 2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3C9.5 5.6 8.2 8.6 8.2 12s1.3 6.4 3.8 9"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2.2"/><path d="M9 20h6M12 16.5V20"/><path d="M10.4 7.8v6l1.5-1.4 1 2.2 1.1-.5-1-2.1h2z" fill="currentColor" stroke-width="1"/></symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand"><span class="mark"><svg class="ico"><use href="#i-logo"/></svg></span>Miles Desktop</div>
+    <nav class="seg" role="tablist">
+      <button data-tab="share" role="tab"><svg class="ico"><use href="#i-share"/></svg><span data-i18n="tab.share">이 기기 공유</span></button>
+      <button data-tab="connect" role="tab"><svg class="ico"><use href="#i-connect"/></svg><span data-i18n="tab.connect">다른 기기에 연결</span></button>
+    </nav>
+    <div class="meta">
+      <div class="lang" id="langWrap">
+        <button class="lang-btn" id="langBtn" aria-haspopup="menu" aria-expanded="false" data-i18n-title="lang" data-i18n-aria="lang"><svg class="ico"><use href="#i-globe"/></svg><span id="langName">한국어</span></button>
+        <div class="menu" id="langMenu" role="menu"></div>
+      </div>
+      <button class="icon-btn" id="themeBtn" title="라이트 모드로 바꾸기" data-i18n-aria="theme.aria" aria-label="화면 테마 바꾸기"><svg class="ico"><use href="#i-sun"/></svg></button><span class="chip" id="tsChip"><i class="led" id="tsLed"></i><span id="tsText">Tailscale</span></span>
+    </div>
+  </header>
+
+  <main>
+    <!-- 이 기기 공유 -->
+    <section class="tab" id="tab-share">
+      <div class="col">
+        <div class="card hero">
+          <div class="hero-top">
+            <div class="txt">
+              <span class="pill" id="pill"><i class="led" id="pillLed"></i><span id="pillText">-</span></span>
+              <h1 id="stTitle" data-i18n="st.checking">확인 중</h1>
+              <p class="sub" id="stSub">&nbsp;</p>
+            </div>
+            <button class="switch" id="powerSw" role="switch" aria-checked="false" data-i18n-aria="sw.aria" aria-label="공유 켜기/끄기"><span></span></button>
+          </div>
+          <div class="hero-body" id="sessionBody"></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" id="infoCard">
+          <div class="card-h"><h2 data-i18n="info.title">접속 정보</h2></div>
+          <div class="card-b">
+            <div class="kv">
+              <div class="kv-row"><span class="k" data-i18n="info.device">이 기기</span><span class="v" id="selfName">-</span></div>
+              <div class="kv-row"><span class="k" data-i18n="info.addr">주소</span><span class="v mono num" id="ipVal">-</span>
+                <button class="icon-btn" data-copy="ip" data-i18n-title="info.copyAddr" title="주소 복사"><svg class="ico"><use href="#i-copy"/></svg></button></div>
+              <div class="kv-row"><span class="k" data-i18n="info.key">접속 키</span><span class="v mono" id="keyVal">-</span>
+                <button class="icon-btn" id="keyEye" title="키 보기"><svg class="ico"><use href="#i-eye"/></svg></button>
+                <button class="icon-btn" data-copy="key" data-i18n-title="info.copyKey" title="접속 키 복사"><svg class="ico"><use href="#i-copy"/></svg></button></div>
+              <div class="kv-row"><span class="k" data-i18n="info.port">포트</span><span class="v num" id="portVal">-</span></div>
+            </div>
+            <p class="hint" data-i18n-html="info.hint">다른 기기의 Miles Desktop에서 <b>다른 기기에 연결</b>을 열고 이 기기를 고른 뒤, 접속 키를 입력하면 연결됩니다.</p>
+            <div class="btn-row">
+              <button class="btn ghost sm flex" id="openLog"><svg class="ico"><use href="#i-file"/></svg><span data-i18n="btn.log">로그</span></button>
+              <button class="btn ghost sm flex" id="openFolder"><svg class="ico"><use href="#i-folder"/></svg><span data-i18n="btn.folder">설치 폴더</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2 data-i18n="ev.title">활동</h2></div>
+          <div class="card-b"><div class="scroll" id="hostEvents"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 다른 기기에 연결 -->
+    <section class="tab" id="tab-connect">
+      <div class="col">
+        <div class="card">
+          <div class="card-h"><h2 data-i18n="dev.title">내 기기</h2><span class="right" id="devCount"></span></div>
+          <div class="card-b">
+            <div class="list" id="devList"></div>
+            <div class="section-label" data-i18n="direct.label">주소로 직접 연결</div>
+            <div class="direct">
+              <input class="input mono" id="directAddr" data-i18n-ph="direct.ph" placeholder="100.101.102.103 또는 이름" spellcheck="false" autocomplete="off">
+              <button class="btn ghost" id="directGo" data-i18n="btn.connect">연결</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <div class="card-h"><h2 data-i18n="viewers.title">열린 연결</h2></div>
+          <div class="card-b"><div class="list" id="viewerList"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2 data-i18n="recent.title">최근 활동</h2></div>
+          <div class="card-b"><div class="scroll" id="clientEvents"></div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer><span id="footInfo"></span><span class="sp"></span><span>Miles Desktop <span id="ver">-</span></span></footer>
+</div>
+
+<!-- 끄기 확인 -->
+<div class="scrim" id="offModal">
+  <div class="modal">
+    <h3 data-i18n="off.title">원격 제어를 중단하고 종료하시겠습니까?</h3>
+    <p id="offText"></p>
+    <div class="acts">
+      <button class="btn ghost" id="offCancel" data-i18n="btn.cancel">취소</button>
+      <button class="btn danger" id="offOk" data-i18n="btn.end">종료</button>
+    </div>
+  </div>
+</div>
+
+<!-- 접속 키 입력 -->
+<div class="scrim" id="keyModal">
+  <div class="modal">
+    <h3 data-i18n="key.title">접속 키 입력</h3>
+    <p id="keyText"></p>
+    <input class="input mono" id="keyInput" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" spellcheck="false" autocomplete="off">
+    <label class="check"><input type="checkbox" id="keyRemember" checked><span data-i18n="key.remember">이 기기의 접속 키 저장</span></label>
+    <div class="acts">
+      <button class="btn ghost" id="keyCancel" data-i18n="btn.cancel">취소</button>
+      <button class="btn primary" id="keyOk" data-i18n="btn.connect">연결</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg class="ico" id="toastIco"><use href="#i-check"/></svg><span id="toastText"></span></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const send = (o) => window.ipc && window.ipc.postMessage(JSON.stringify(o));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const icon = (id) => `<svg class="ico"><use href="#i-${id}"/></svg>`;
+
+  // ── 언어 ───────────────────────────────
+  // 화면 글은 모두 여기에서. 키마다 [한국어, 中文, 日本語, English, Русский, Español, Deutsch, Français] 순서.
+  // 선택한 언어는 상태 폴더의 ui-lang 파일에 저장되고(대시보드가 <html lang> 으로 넣어 줌), 연결 창에도 넘어간다.
+  // 문장 안의 {이름} 은 값으로 바뀐다. 값이 없고 이름이 다른 키면(예: {tab.connect}) 그 키의 글로 바뀐다.
+  const LANGS = [
+    ['ko', '한국어', 'ko-KR'], ['zh', '中文', 'zh-CN'], ['ja', '日本語', 'ja-JP'], ['en', 'English', 'en-US'],
+    ['ru', 'Русский', 'ru-RU'], ['es', 'Español', 'es-ES'], ['de', 'Deutsch', 'de-DE'], ['fr', 'Français', 'fr-FR'],
+  ];
+  const T = {
+    'lang': ['언어', '语言', '言語', 'Language', 'Язык', 'Idioma', 'Sprache', 'Langue'],
+    'tab.share': ['이 기기 공유', '共享此设备', 'このデバイスを共有', 'Share this device', 'Общий доступ', 'Compartir este equipo', 'Gerät freigeben', 'Partager cet appareil'],
+    'tab.connect': ['다른 기기에 연결', '连接其他设备', 'ほかのデバイスに接続', 'Connect to a device', 'Подключиться', 'Conectar a otro', 'Mit Gerät verbinden', 'Se connecter'],
+    'theme.toLight': ['라이트 모드로 바꾸기', '切换到浅色模式', 'ライトモードに切り替え', 'Switch to light mode', 'Включить светлую тему', 'Cambiar al modo claro', 'Zum hellen Modus wechseln', 'Passer en mode clair'],
+    'theme.toDark': ['다크 모드로 바꾸기', '切换到深色模式', 'ダークモードに切り替え', 'Switch to dark mode', 'Включить тёмную тему', 'Cambiar al modo oscuro', 'Zum dunklen Modus wechseln', 'Passer en mode sombre'],
+    'theme.aria': ['화면 테마 바꾸기', '切换主题', 'テーマを切り替え', 'Change theme', 'Сменить тему', 'Cambiar tema', 'Design wechseln', 'Changer de thème'],
+    'st.checking': ['확인 중', '正在检查', '確認中', 'Checking', 'Проверка', 'Comprobando', 'Wird geprüft', 'Vérification'],
+    'sw.aria': ['공유 켜기/끄기', '开启/关闭共享', '共有のオン/オフ', 'Sharing on/off', 'Включить/выключить доступ', 'Activar/desactivar el uso compartido', 'Freigabe ein/aus', 'Activer/désactiver le partage'],
+    'info.title': ['접속 정보', '连接信息', '接続情報', 'Connection info', 'Данные для подключения', 'Datos de conexión', 'Verbindungsdaten', 'Informations de connexion'],
+    'info.device': ['이 기기', '本机', 'デバイス', 'Device', 'Устройство', 'Equipo', 'Gerät', 'Appareil'],
+    'info.addr': ['주소', '地址', 'アドレス', 'Address', 'Адрес', 'Dirección', 'Adresse', 'Adresse'],
+    'info.copyAddr': ['주소 복사', '复制地址', 'アドレスをコピー', 'Copy address', 'Копировать адрес', 'Copiar dirección', 'Adresse kopieren', "Copier l'adresse"],
+    'info.key': ['접속 키', '访问密钥', 'アクセスキー', 'Access key', 'Ключ', 'Clave', 'Schlüssel', 'Clé'],
+    'info.showKey': ['키 보기', '显示密钥', 'キーを表示', 'Show key', 'Показать ключ', 'Mostrar clave', 'Schlüssel anzeigen', 'Afficher la clé'],
+    'info.hideKey': ['키 숨기기', '隐藏密钥', 'キーを隠す', 'Hide key', 'Скрыть ключ', 'Ocultar clave', 'Schlüssel ausblenden', 'Masquer la clé'],
+    'info.copyKey': ['접속 키 복사', '复制访问密钥', 'アクセスキーをコピー', 'Copy access key', 'Копировать ключ доступа', 'Copiar clave de acceso', 'Zugangsschlüssel kopieren', "Copier la clé d'accès"],
+    'info.port': ['포트', '端口', 'ポート', 'Port', 'Порт', 'Puerto', 'Port', 'Port'],
+    'info.hint': [
+      '다른 기기의 Miles Desktop에서 <b>{tab.connect}</b>을 열고 이 기기를 고른 뒤, 접속 키를 입력하면 연결됩니다.',
+      '在其他设备的 Miles Desktop 中打开<b>{tab.connect}</b>，选择此设备并输入访问密钥即可连接。',
+      'ほかのデバイスの Miles Desktop で<b>{tab.connect}</b>を開き、このデバイスを選んでアクセスキーを入力すると接続されます。',
+      'On your other device, open <b>{tab.connect}</b> in Miles Desktop, choose this device, and enter the access key.',
+      'На другом устройстве откройте в Miles Desktop вкладку <b>{tab.connect}</b>, выберите это устройство и введите ключ доступа.',
+      'En el otro equipo, abra <b>{tab.connect}</b> en Miles Desktop, elija este equipo e introduzca la clave de acceso.',
+      'Öffnen Sie auf dem anderen Gerät in Miles Desktop <b>{tab.connect}</b>, wählen Sie dieses Gerät und geben Sie den Zugangsschlüssel ein.',
+      "Sur l'autre appareil, ouvrez <b>{tab.connect}</b> dans Miles Desktop, choisissez cet appareil et saisissez la clé d'accès.",
+    ],
+    'btn.log': ['로그', '日志', 'ログ', 'Log', 'Журнал', 'Registro', 'Protokoll', 'Journal'],
+    'btn.folder': ['설치 폴더', '安装文件夹', 'インストール先', 'Install folder', 'Папка программы', 'Carpeta', 'Programmordner', 'Dossier'],
+    'ev.title': ['활동', '活动', 'アクティビティ', 'Activity', 'События', 'Actividad', 'Aktivität', 'Activité'],
+    'dev.title': ['내 기기', '我的设备', 'マイデバイス', 'My devices', 'Мои устройства', 'Mis equipos', 'Meine Geräte', 'Mes appareils'],
+    'direct.label': ['주소로 직접 연결', '通过地址直接连接', 'アドレスで直接接続', 'Connect by address', 'Подключиться по адресу', 'Conectar por dirección', 'Direkt per Adresse verbinden', 'Connexion directe par adresse'],
+    'direct.ph': ['100.101.102.103 또는 이름', '100.101.102.103 或名称', '100.101.102.103 または名前', '100.101.102.103 or name', '100.101.102.103 или имя', '100.101.102.103 o nombre', '100.101.102.103 oder Name', '100.101.102.103 ou nom'],
+    'btn.connect': ['연결', '连接', '接続', 'Connect', 'Подключить', 'Conectar', 'Verbinden', 'Connecter'],
+    'viewers.title': ['열린 연결', '已打开的连接', '開いている接続', 'Open connections', 'Открытые подключения', 'Conexiones abiertas', 'Offene Verbindungen', 'Connexions ouvertes'],
+    'recent.title': ['최근 활동', '最近活动', '最近のアクティビティ', 'Recent activity', 'Последние события', 'Actividad reciente', 'Letzte Aktivität', 'Activité récente'],
+    'off.title': ['원격 제어를 중단하고 종료하시겠습니까?', '要停止远程控制并结束吗？', '遠隔操作を中止して終了しますか？', 'Stop remote control and end the session?', 'Остановить удалённое управление и завершить?', '¿Detener el control remoto y finalizar?', 'Fernsteuerung stoppen und beenden?', 'Arrêter le contrôle à distance et terminer ?'],
+    'btn.cancel': ['취소', '取消', 'キャンセル', 'Cancel', 'Отмена', 'Cancelar', 'Abbrechen', 'Annuler'],
+    'btn.end': ['종료', '结束', '終了', 'End', 'Завершить', 'Finalizar', 'Beenden', 'Terminer'],
+    'key.title': ['접속 키 입력', '输入访问密钥', 'アクセスキーを入力', 'Enter access key', 'Введите ключ доступа', 'Introduzca la clave de acceso', 'Zugangsschlüssel eingeben', "Saisir la clé d'accès"],
+    'key.remember': ['이 기기의 접속 키 저장', '保存此设备的访问密钥', 'このデバイスのアクセスキーを保存', 'Remember the access key for this device', 'Запомнить ключ для этого устройства', 'Guardar la clave de este equipo', 'Schlüssel für dieses Gerät speichern', 'Mémoriser la clé de cet appareil'],
+    'key.text': [
+      '<b>{name}</b>{host}에 연결합니다. 그 기기의 Miles Desktop <b>{tab.share}</b> 화면에 있는 접속 키를 입력하세요.',
+      '正在连接 <b>{name}</b>{host}。请输入该设备 Miles Desktop <b>{tab.share}</b>页面上显示的访问密钥。',
+      '<b>{name}</b>{host} に接続します。そのデバイスの Miles Desktop の<b>{tab.share}</b>画面にあるアクセスキーを入力してください。',
+      'Connecting to <b>{name}</b>{host}. Enter the access key shown under <b>{tab.share}</b> in Miles Desktop on that device.',
+      'Подключение к <b>{name}</b>{host}. Введите ключ доступа с вкладки <b>{tab.share}</b> в Miles Desktop на том устройстве.',
+      'Conectando con <b>{name}</b>{host}. Introduzca la clave de acceso que aparece en <b>{tab.share}</b> de Miles Desktop en ese equipo.',
+      'Verbindung mit <b>{name}</b>{host}. Geben Sie den Zugangsschlüssel ein, den Miles Desktop auf diesem Gerät unter <b>{tab.share}</b> anzeigt.',
+      "Connexion à <b>{name}</b>{host}. Saisissez la clé d'accès affichée dans <b>{tab.share}</b> de Miles Desktop sur cet appareil.",
+    ],
+    'unknownDevice': ['알 수 없는 기기', '未知设备', '不明なデバイス', 'Unknown device', 'Неизвестное устройство', 'Equipo desconocido', 'Unbekanntes Gerät', 'Appareil inconnu'],
+    'localTest': ['이 기기 (로컬 시험)', '此设备（本地测试）', 'このデバイス（ローカルテスト）', 'This device (local test)', 'Это устройство (локальный тест)', 'Este equipo (prueba local)', 'Dieses Gerät (lokaler Test)', 'Cet appareil (test local)'],
+    'device': ['기기', '设备', 'デバイス', 'Device', 'Устройство', 'Equipo', 'Gerät', 'Appareil'],
+    'thisDevice': ['이 기기', '此设备', 'このデバイス', 'This device', 'Это устройство', 'Este equipo', 'Dieses Gerät', 'Cet appareil'],
+    'otherDevice': ['다른 기기', '其他设备', 'ほかのデバイス', 'another device', 'другое устройство', 'otro equipo', 'ein anderes Gerät', 'un autre appareil'],
+    'dur.hm': ['{h}시간 {m}분', '{h} 小时 {m} 分', '{h}時間{m}分', '{h} h {m} min', '{h} ч {m} мин', '{h} h {m} min', '{h} Std. {m} Min.', '{h} h {m} min'],
+    'dur.ms': ['{m}분 {s}초', '{m} 分 {s} 秒', '{m}分{s}秒', '{m} min {s} s', '{m} мин {s} с', '{m} min {s} s', '{m} Min. {s} Sek.', '{m} min {s} s'],
+    'dur.s': ['{s}초', '{s} 秒', '{s}秒', '{s} s', '{s} с', '{s} s', '{s} Sek.', '{s} s'],
+    'justNow': ['방금 전', '刚刚', 'たった今', 'just now', 'только что', 'justo ahora', 'gerade eben', "à l'instant"],
+    'pill.turningOn': ['켜는 중', '正在开启', 'オンにしています', 'Turning on', 'Включение', 'Activando', 'Wird aktiviert', 'Activation'],
+    'pill.turningOff': ['끄는 중', '正在关闭', 'オフにしています', 'Turning off', 'Выключение', 'Desactivando', 'Wird deaktiviert', 'Désactivation'],
+    'pill.soon': ['준비 중', '准备中', '準備中', 'Coming soon', 'Скоро', 'Próximamente', 'Demnächst', 'Bientôt'],
+    'st.turningOn': ['공유를 켜는 중', '正在开启共享', '共有をオンにしています', 'Turning on sharing', 'Включение доступа', 'Activando el uso compartido', 'Freigabe wird aktiviert', 'Activation du partage'],
+    'st.turningOff': ['공유를 끄는 중', '正在关闭共享', '共有をオフにしています', 'Turning off sharing', 'Выключение доступа', 'Desactivando el uso compartido', 'Freigabe wird deaktiviert', 'Désactivation du partage'],
+    'sub.wait': ['잠시만 기다려 주세요.', '请稍候。', 'しばらくお待ちください。', 'Please wait a moment.', 'Подождите немного.', 'Espere un momento.', 'Bitte einen Moment warten.', 'Veuillez patienter.'],
+    'st.live': ['원격 제어 중', '远程控制中', '遠隔操作中', 'Remote control active', 'Идёт удалённое управление', 'Control remoto activo', 'Fernsteuerung aktiv', 'Contrôle à distance actif'],
+    'sub.live': ['{name}에서 이 기기를 사용하고 있습니다.', '{name} 正在使用此设备。', '{name} からこのデバイスを使用しています。', '{name} is using this device.', '{name} использует это устройство.', '{name} está usando este equipo.', '{name} verwendet dieses Gerät.', '{name} utilise cet appareil.'],
+    'st.held': ['접속 보류 중', '连接已暂缓', '接続保留中', 'Connections on hold', 'Подключения приостановлены', 'Conexiones en espera', 'Verbindungen angehalten', 'Connexions en attente'],
+    'sub.held': [
+      '이 기기에서 다른 기기에 연결한 창이 열려 있습니다. 그 창을 닫으면 들어오는 연결을 받습니다.',
+      '此设备上有连接其他设备的窗口处于打开状态。关闭该窗口后即可接受传入连接。',
+      'このデバイスでほかのデバイスに接続したウィンドウが開いています。そのウィンドウを閉じると、着信接続を受け付けます。',
+      'A window connected to another device is open on this device. Incoming connections are accepted once you close it.',
+      'На этом устройстве открыто окно подключения к другому устройству. Входящие подключения будут приниматься после его закрытия.',
+      'Hay una ventana abierta en este equipo conectada a otro. Al cerrarla, se aceptarán las conexiones entrantes.',
+      'Auf diesem Gerät ist ein Fenster mit einer Verbindung zu einem anderen Gerät geöffnet. Sobald es geschlossen ist, werden eingehende Verbindungen angenommen.',
+      "Une fenêtre connectée à un autre appareil est ouverte sur cet appareil. Les connexions entrantes seront acceptées dès qu'elle sera fermée.",
+    ],
+    'st.ready': ['접속 대기 중', '等待连接', '接続待機中', 'Waiting for connections', 'Ожидание подключений', 'Esperando conexiones', 'Wartet auf Verbindungen', 'En attente de connexions'],
+    'sub.ready': ['내 다른 기기에서 언제든 연결할 수 있습니다.', '可随时从您的其他设备连接。', '自分のほかのデバイスからいつでも接続できます。', 'You can connect from your other devices at any time.', 'Подключайтесь со своих других устройств в любое время.', 'Puede conectarse desde sus otros equipos en cualquier momento.', 'Sie können sich jederzeit von Ihren anderen Geräten aus verbinden.', 'Vous pouvez vous connecter depuis vos autres appareils à tout moment.'],
+    'st.off': ['공유 꺼짐', '共享已关闭', '共有オフ', 'Sharing off', 'Доступ выключен', 'Uso compartido desactivado', 'Freigabe aus', 'Partage désactivé'],
+    'sub.off': [
+      '다른 기기에서 이 기기에 접속할 수 없습니다. 컴퓨터를 다시 켜도 꺼진 상태가 유지됩니다.',
+      '其他设备无法连接到此设备。即使重新启动电脑，也会保持关闭状态。',
+      'ほかのデバイスからこのデバイスに接続できません。コンピューターを再起動してもオフのままです。',
+      'Other devices cannot connect to this device. It stays off even after you restart the computer.',
+      'Другие устройства не могут подключиться к этому. Доступ останется выключенным и после перезагрузки компьютера.',
+      'Otros equipos no pueden conectarse a este. Seguirá desactivado aunque reinicie el equipo.',
+      'Andere Geräte können sich nicht mit diesem Gerät verbinden. Die Freigabe bleibt auch nach einem Neustart aus.',
+      'Les autres appareils ne peuvent pas se connecter à celui-ci. Le partage reste désactivé même après un redémarrage.',
+    ],
+    'st.stopped': ['실행되지 않음', '未运行', '実行されていません', 'Not running', 'Не запущено', 'No se está ejecutando', 'Nicht gestartet', 'Non démarré'],
+    'sub.stopped': ['공유 프로그램이 실행 중이 아닙니다. 스위치를 켜면 시작합니다.', '共享程序未在运行。打开开关即可启动。', '共有プログラムが実行されていません。スイッチをオンにすると起動します。', 'The sharing program is not running. Turn on the switch to start it.', 'Программа доступа не запущена. Включите переключатель, чтобы запустить её.', 'El programa para compartir no se está ejecutando. Active el interruptor para iniciarlo.', 'Das Freigabeprogramm läuft nicht. Schalten Sie den Schalter ein, um es zu starten.', "Le programme de partage n'est pas lancé. Activez l'interrupteur pour le démarrer."],
+    'st.missing': ['설치 확인 필요', '需要检查安装', 'インストールの確認が必要', 'Check the installation', 'Проверьте установку', 'Revise la instalación', 'Installation prüfen', "Vérifiez l'installation"],
+    'sub.missing': ['설치 폴더에서 공유 프로그램(Miles_Desktop_Host)을 찾을 수 없습니다.', '在安装文件夹中找不到共享程序（Miles_Desktop_Host）。', 'インストールフォルダーに共有プログラム（Miles_Desktop_Host）が見つかりません。', 'The sharing program (Miles_Desktop_Host) was not found in the install folder.', 'Программа доступа (Miles_Desktop_Host) не найдена в папке установки.', 'No se encontró el programa para compartir (Miles_Desktop_Host) en la carpeta de instalación.', 'Das Freigabeprogramm (Miles_Desktop_Host) wurde im Installationsordner nicht gefunden.', "Le programme de partage (Miles_Desktop_Host) est introuvable dans le dossier d'installation."],
+    'st.unsupported': ['이 기기에서는 공유를 지원하지 않습니다', '此设备不支持共享', 'このデバイスは共有に対応していません', 'Sharing is not supported on this device', 'Это устройство не поддерживает общий доступ', 'Este equipo no admite el uso compartido', 'Freigabe wird auf diesem Gerät nicht unterstützt', "Le partage n'est pas pris en charge sur cet appareil"],
+    'sub.unsupported': [
+      '이 기기의 화면을 다른 기기로 공유하는 기능은 지원하지 않습니다. 다른 기기에 연결은 사용할 수 있습니다.',
+      '不支持将此设备的屏幕共享到其他设备，但可以使用“{tab.connect}”。',
+      'このデバイスの画面をほかのデバイスに共有する機能には対応していません。「{tab.connect}」は使用できます。',
+      "Sharing this device's screen with other devices is not supported. You can still use {tab.connect}.",
+      'Показ экрана этого устройства на других устройствах не поддерживается. Вкладка «{tab.connect}» доступна.',
+      'No se admite compartir la pantalla de este equipo con otros. Puede usar «{tab.connect}».',
+      'Das Freigeben des Bildschirms dieses Geräts wird nicht unterstützt. „{tab.connect}“ können Sie weiterhin verwenden.',
+      "Le partage de l'écran de cet appareil n'est pas pris en charge. Vous pouvez toujours utiliser « {tab.connect} ».",
+    ],
+    'st.error': ['문제 발생', '出现问题', '問題が発生しました', 'Something went wrong', 'Возникла проблема', 'Se produjo un problema', 'Ein Problem ist aufgetreten', 'Un problème est survenu'],
+    'unknownError': ['알 수 없는 오류', '未知错误', '不明なエラー', 'Unknown error', 'Неизвестная ошибка', 'Error desconocido', 'Unbekannter Fehler', 'Erreur inconnue'],
+    'sw.turnOff': ['공유 끄기', '关闭共享', '共有をオフにする', 'Turn off sharing', 'Выключить доступ', 'Desactivar el uso compartido', 'Freigabe ausschalten', 'Désactiver le partage'],
+    'sw.turnOn': ['공유 켜기', '开启共享', '共有をオンにする', 'Turn on sharing', 'Включить доступ', 'Activar el uso compartido', 'Freigabe einschalten', 'Activer le partage'],
+    'conn.direct': ['직접 연결', '直连', '直接接続', 'direct', 'напрямую', 'directa', 'direkt', 'directe'],
+    'conn.relay': ['릴레이 ({r})', '中继（{r}）', 'リレー（{r}）', 'relay ({r})', 'через ретранслятор ({r})', 'relé ({r})', 'Relay ({r})', 'relais ({r})'],
+    'live.for': ['{d} 동안 사용 중', '已使用 {d}', '{d} 使用中', 'in use for {d}', 'используется {d}', 'en uso desde hace {d}', 'seit {d} verbunden', 'utilisé depuis {d}'],
+    'm.rtt': ['응답 지연', '延迟', '遅延', 'Latency', 'Задержка', 'Latencia', 'Latenz', 'Latence'],
+    'm.fps': ['프레임', '帧率', 'フレーム', 'Frame rate', 'Кадры', 'Fotogramas', 'Bildrate', 'Images'],
+    'm.rate': ['전송량', '传输量', '転送量', 'Bandwidth', 'Трафик', 'Tráfico', 'Datenrate', 'Débit'],
+    'm.res': ['해상도', '分辨率', '解像度', 'Resolution', 'Разрешение', 'Resolución', 'Auflösung', 'Résolution'],
+    'spark': ['전송량 · 최근 90초', '传输量 · 最近 90 秒', '転送量 · 直近 90 秒', 'Bandwidth · last 90 s', 'Трафик · последние 90 с', 'Tráfico · últimos 90 s', 'Datenrate · letzte 90 s', 'Débit · 90 dernières secondes'],
+    'queue': ['대기 중', '等待中', '待機中', 'Waiting', 'В очереди', 'En espera', 'Wartend', 'En attente'],
+    'idle.none': ['연결된 기기가 없습니다', '没有已连接的设备', '接続中のデバイスはありません', 'No device connected', 'Нет подключённых устройств', 'No hay equipos conectados', 'Kein Gerät verbunden', 'Aucun appareil connecté'],
+    'idle.preparing': ['{names} 연결 준비 중…', '{names} 正在准备连接…', '{names} の接続を準備中…', 'Preparing connection from {names}…', 'Подготовка подключения: {names}…', 'Preparando la conexión de {names}…', 'Verbindung von {names} wird vorbereitet…', 'Préparation de la connexion de {names}…'],
+    'idle.one': [
+      '한 번에 한 기기만 이 기기를 제어할 수 있습니다. 다른 기기가 사용 중이면 순서대로 기다립니다.',
+      '一次只能有一台设备控制此设备。若其他设备正在使用，将按顺序等待。',
+      'このデバイスを一度に操作できるのは 1 台だけです。ほかのデバイスが使用中の場合は順番に待機します。',
+      'Only one device can control this device at a time. Others wait their turn.',
+      'Одновременно управлять этим устройством может только одно устройство. Остальные ждут своей очереди.',
+      'Solo un equipo puede controlar este a la vez. Los demás esperan su turno.',
+      'Nur ein Gerät kann dieses Gerät gleichzeitig steuern. Weitere Geräte warten, bis sie an der Reihe sind.',
+      "Un seul appareil à la fois peut contrôler celui-ci. Les autres attendent leur tour.",
+    ],
+    'step1': ['다른 기기에서 Miles Desktop 열기', '在其他设备上打开 Miles Desktop', 'ほかのデバイスで Miles Desktop を開く', 'Open Miles Desktop on another device', 'Откройте Miles Desktop на другом устройстве', 'Abra Miles Desktop en otro equipo', 'Miles Desktop auf einem anderen Gerät öffnen', 'Ouvrez Miles Desktop sur un autre appareil'],
+    'step2': ['{tab.connect}에서 <b>{name}</b> 선택', '在“{tab.connect}”中选择 <b>{name}</b>', '「{tab.connect}」で <b>{name}</b> を選択', 'Choose <b>{name}</b> in {tab.connect}', 'Выберите <b>{name}</b> на вкладке «{tab.connect}»', 'Elija <b>{name}</b> en «{tab.connect}»', '<b>{name}</b> unter „{tab.connect}“ auswählen', 'Choisissez <b>{name}</b> dans « {tab.connect} »'],
+    'step3': ['오른쪽의 접속 키 입력', '输入右侧的访问密钥', '右側のアクセスキーを入力', 'Enter the access key shown on the right', 'Введите ключ доступа, указанный справа', 'Introduzca la clave de acceso de la derecha', 'Zugangsschlüssel von rechts eingeben', "Saisissez la clé d'accès affichée à droite"],
+    'unsup.title': ['지금 할 수 있는 것', '现在可以做的', '今できること', 'What you can do now', 'Что можно сделать сейчас', 'Lo que puede hacer ahora', 'Was Sie jetzt tun können', 'Ce que vous pouvez faire'],
+    'unsup.body': ['위쪽의 <b>{tab.connect}</b>에서 내 Windows PC에 연결해 사용할 수 있습니다.', '可以在上方的<b>{tab.connect}</b>中连接并使用您的 Windows 电脑。', '上部の<b>{tab.connect}</b>から自分の Windows PC に接続して使用できます。', 'Use <b>{tab.connect}</b> at the top to connect to your Windows PC.', 'Используйте вкладку <b>{tab.connect}</b> вверху, чтобы подключиться к своему ПК с Windows.', 'Use <b>{tab.connect}</b> en la parte superior para conectarse a su PC con Windows.', 'Verwenden Sie oben <b>{tab.connect}</b>, um sich mit Ihrem Windows-PC zu verbinden.', 'Utilisez <b>{tab.connect}</b> en haut pour vous connecter à votre PC Windows.'],
+    'offIdle.title': ['공유가 꺼져 있습니다', '共享已关闭', '共有はオフです', 'Sharing is off', 'Доступ выключен', 'El uso compartido está desactivado', 'Die Freigabe ist ausgeschaltet', 'Le partage est désactivé'],
+    'offIdle.body': ['오른쪽 위 스위치를 켜면 다른 기기에서 다시 접속할 수 있습니다.', '打开右上角的开关后，其他设备即可重新连接。', '右上のスイッチをオンにすると、ほかのデバイスから再び接続できます。', 'Turn on the switch at the top right to let other devices connect again.', 'Включите переключатель справа вверху, чтобы другие устройства снова могли подключаться.', 'Active el interruptor de arriba a la derecha para que otros equipos puedan volver a conectarse.', 'Schalten Sie den Schalter oben rechts ein, damit sich andere Geräte wieder verbinden können.', "Activez l'interrupteur en haut à droite pour que les autres appareils puissent à nouveau se connecter."],
+    'errIdle.title': ['접속을 받을 수 없습니다', '无法接受连接', '接続を受け付けられません', 'Cannot accept connections', 'Невозможно принимать подключения', 'No se pueden aceptar conexiones', 'Verbindungen können nicht angenommen werden', "Impossible d'accepter des connexions"],
+    'errIdle.log': ['로그를 확인해 주세요.', '请查看日志。', 'ログを確認してください。', 'Please check the log.', 'Проверьте журнал.', 'Revise el registro.', 'Bitte prüfen Sie das Protokoll.', 'Veuillez consulter le journal.'],
+    'key.none': ['(설정 없음)', '（未设置）', '（未設定）', '(not set)', '(не задан)', '(sin configurar)', '(nicht festgelegt)', '(non défini)'],
+    'hostEv.empty': ['아직 활동이 없습니다.', '暂无活动。', 'まだアクティビティはありません。', 'No activity yet.', 'Пока нет событий.', 'Todavía no hay actividad.', 'Noch keine Aktivität.', "Aucune activité pour l'instant."],
+    'devCount': ['{on}/{all} 온라인', '{on}/{all} 在线', '{on}/{all} オンライン', '{on}/{all} online', 'В сети: {on}/{all}', '{on}/{all} en línea', '{on}/{all} online', '{on}/{all} en ligne'],
+    'hostLive.block': [
+      '이 기기가 지금 다른 기기에서 원격 제어되고 있어 다른 기기에 연결할 수 없습니다.<br>그 연결이 끝나면 다시 연결할 수 있습니다.',
+      '此设备正被其他设备远程控制，无法连接其他设备。<br>该连接结束后即可再次连接。',
+      'このデバイスは現在ほかのデバイスから遠隔操作されているため、ほかのデバイスに接続できません。<br>その接続が終わると、再び接続できます。',
+      'This device is being remotely controlled, so it cannot connect to other devices.<br>You can connect again once that session ends.',
+      'Это устройство сейчас управляется удалённо, поэтому подключиться к другим устройствам нельзя.<br>Это снова станет возможно после завершения того сеанса.',
+      'Este equipo se está controlando de forma remota y no puede conectarse a otros.<br>Podrá volver a conectarse cuando termine esa sesión.',
+      'Dieses Gerät wird gerade ferngesteuert und kann sich daher nicht mit anderen Geräten verbinden.<br>Nach dem Ende dieser Sitzung ist das wieder möglich.',
+      "Cet appareil est contrôlé à distance et ne peut donc pas se connecter à d'autres appareils.<br>Ce sera de nouveau possible une fois cette session terminée.",
+    ],
+    'ts.noPeers': [
+      'Tailscale에 연결된 다른 기기가 없습니다.<br>다른 기기에도 Tailscale을 설치하고 같은 계정으로 로그인하세요.',
+      'Tailscale 中没有其他已连接的设备。<br>请在其他设备上也安装 Tailscale，并使用同一账号登录。',
+      'Tailscale に接続されたほかのデバイスがありません。<br>ほかのデバイスにも Tailscale をインストールし、同じアカウントでログインしてください。',
+      'No other devices are connected to Tailscale.<br>Install Tailscale on your other devices and sign in with the same account.',
+      'В Tailscale нет других подключённых устройств.<br>Установите Tailscale на другие устройства и войдите в ту же учётную запись.',
+      'No hay otros equipos conectados a Tailscale.<br>Instale Tailscale en sus otros equipos e inicie sesión con la misma cuenta.',
+      'Keine anderen Geräte sind mit Tailscale verbunden.<br>Installieren Sie Tailscale auch auf Ihren anderen Geräten und melden Sie sich mit demselben Konto an.',
+      "Aucun autre appareil n'est connecté à Tailscale.<br>Installez Tailscale sur vos autres appareils et connectez-vous avec le même compte.",
+    ],
+    'ts.down': ['Tailscale이 연결되어 있지 않습니다. Tailscale을 실행하고 로그인하세요.', 'Tailscale 未连接。请运行 Tailscale 并登录。', 'Tailscale に接続されていません。Tailscale を起動してログインしてください。', 'Tailscale is not connected. Start Tailscale and sign in.', 'Tailscale не подключён. Запустите Tailscale и войдите в систему.', 'Tailscale no está conectado. Abra Tailscale e inicie sesión.', 'Tailscale ist nicht verbunden. Starten Sie Tailscale und melden Sie sich an.', "Tailscale n'est pas connecté. Lancez Tailscale et connectez-vous."],
+    'ts.Running': ['연결됨', '已连接', '接続済み', 'Connected', 'Подключён', 'Conectado', 'Verbunden', 'Connecté'],
+    'ts.Stopped': ['꺼짐', '已关闭', 'オフ', 'Off', 'Выключен', 'Desactivado', 'Aus', 'Désactivé'],
+    'ts.NeedsLogin': ['로그인 필요', '需要登录', 'ログインが必要', 'Sign-in needed', 'Нужен вход', 'Inicie sesión', 'Anmeldung nötig', 'Connexion requise'],
+    'ts.Starting': ['연결 중', '正在连接', '接続中', 'Connecting', 'Подключение', 'Conectando', 'Verbindet', 'Connexion'],
+    'ts.Missing': ['미설치', '未安装', '未インストール', 'Not installed', 'Не установлен', 'No instalado', 'Nicht installiert', 'Non installé'],
+    'ts.unknown': ['확인 불가', '无法确认', '確認できません', 'Unknown', 'Неизвестно', 'Desconocido', 'Unbekannt', 'Inconnu'],
+    'dev.online': ['온라인', '在线', 'オンライン', 'Online', 'В сети', 'En línea', 'Online', 'En ligne'],
+    'dev.offline': ['오프라인', '离线', 'オフライン', 'Offline', 'Не в сети', 'Sin conexión', 'Offline', 'Hors ligne'],
+    'dev.relay': ['릴레이', '中继', 'リレー', 'Relay', 'Ретранслятор', 'Relé', 'Relay', 'Relais'],
+    'dev.lastSeen': ['마지막 접속 {t}', '上次在线 {t}', '最終接続 {t}', 'Last seen {t}', 'Был в сети {t}', 'Última conexión {t}', 'Zuletzt online {t}', 'Dernière connexion {t}'],
+    'saved.label': ['저장된 주소', '已保存的地址', '保存したアドレス', 'Saved addresses', 'Сохранённые адреса', 'Direcciones guardadas', 'Gespeicherte Adressen', 'Adresses enregistrées'],
+    'v.connected': ['연결됨', '已连接', '接続済み', 'Connected', 'Подключено', 'Conectado', 'Verbunden', 'Connecté'],
+    'v.waiting': ['대기 중', '等待中', '待機中', 'Waiting', 'Ожидание', 'En espera', 'Wartet', 'En attente'],
+    'v.retrying': ['연결 끊김 · 다시 시도 중', '连接已断开 · 正在重试', '接続が切れました · 再試行中', 'Disconnected · retrying', 'Соединение потеряно · повтор', 'Desconectado · reintentando', 'Getrennt · neuer Versuch', 'Déconnecté · nouvel essai'],
+    'v.connecting': ['연결 중…', '正在连接…', '接続中…', 'Connecting…', 'Подключение…', 'Conectando…', 'Verbindung wird hergestellt…', 'Connexion…'],
+    'v.monitor': ['모니터 {i}/{n}', '显示器 {i}/{n}', 'モニター {i}/{n}', 'Monitor {i}/{n}', 'Монитор {i}/{n}', 'Monitor {i}/{n}', 'Monitor {i}/{n}', 'Écran {i}/{n}'],
+    'btn.disconnect': ['끊기', '断开', '切断', 'Disconnect', 'Отключить', 'Desconectar', 'Trennen', 'Déconnecter'],
+    'btn.opening': ['여는 중…', '正在打开…', '開いています…', 'Opening…', 'Открытие…', 'Abriendo…', 'Wird geöffnet…', 'Ouverture…'],
+    'viewers.empty': ['열린 연결이 없습니다.<br>왼쪽 목록에서 기기를 골라 연결하세요.', '没有已打开的连接。<br>请从左侧列表中选择设备进行连接。', '開いている接続はありません。<br>左のリストからデバイスを選んで接続してください。', 'No open connections.<br>Choose a device from the list on the left to connect.', 'Нет открытых подключений.<br>Выберите устройство в списке слева.', 'No hay conexiones abiertas.<br>Elija un equipo de la lista de la izquierda para conectarse.', 'Keine offenen Verbindungen.<br>Wählen Sie links ein Gerät aus, um eine Verbindung herzustellen.', 'Aucune connexion ouverte.<br>Choisissez un appareil dans la liste de gauche pour vous connecter.'],
+    'client.missing': ['연결 프로그램(Miles_Desktop_Client)이 설치 폴더에 없습니다.', '安装文件夹中没有连接程序（Miles_Desktop_Client）。', 'インストールフォルダーに接続プログラム（Miles_Desktop_Client）がありません。', 'The connection program (Miles_Desktop_Client) is missing from the install folder.', 'Программа подключения (Miles_Desktop_Client) отсутствует в папке установки.', 'Falta el programa de conexión (Miles_Desktop_Client) en la carpeta de instalación.', 'Das Verbindungsprogramm (Miles_Desktop_Client) fehlt im Installationsordner.', "Le programme de connexion (Miles_Desktop_Client) est absent du dossier d'installation."],
+    'clientEv.empty': ['아직 연결한 적이 없습니다.', '尚未进行过连接。', 'まだ接続したことはありません。', 'No connections yet.', 'Подключений пока не было.', 'Todavía no se ha conectado.', 'Noch keine Verbindungen.', "Aucune connexion pour l'instant."],
+    'tag.keySaved': ['키 저장됨', '已保存密钥', 'キー保存済み', 'Key saved', 'Ключ сохранён', 'Clave guardada', 'Schlüssel gespeichert', 'Clé enregistrée'],
+    'forget.title': ['저장된 접속 키 지우기', '删除已保存的访问密钥', '保存したアクセスキーを削除', 'Forget saved access key', 'Удалить сохранённый ключ доступа', 'Borrar la clave de acceso guardada', 'Gespeicherten Zugangsschlüssel löschen', "Effacer la clé d'accès enregistrée"],
+    'toast.alreadyOpen': ['{name} 연결 창이 이미 열려 있습니다', '{name} 的连接窗口已打开', '{name} の接続ウィンドウはすでに開いています', 'A connection window for {name} is already open', 'Окно подключения к {name} уже открыто', 'La ventana de conexión con {name} ya está abierta', 'Ein Verbindungsfenster für {name} ist bereits geöffnet', 'Une fenêtre de connexion à {name} est déjà ouverte'],
+    'toast.hostLive': ['이 기기가 원격 제어되는 중에는 다른 기기에 연결할 수 없습니다', '此设备被远程控制期间无法连接其他设备', 'このデバイスが遠隔操作されている間は、ほかのデバイスに接続できません', "You can't connect to other devices while this device is being remotely controlled", 'Пока этим устройством управляют удалённо, подключиться к другим нельзя', 'No es posible conectarse a otros equipos mientras este se controla de forma remota', 'Während dieses Gerät ferngesteuert wird, sind keine Verbindungen zu anderen Geräten möglich', "Impossible de se connecter à d'autres appareils pendant que celui-ci est contrôlé à distance"],
+    'toast.forgot': ['저장된 접속 키를 지웠습니다', '已删除保存的访问密钥', '保存したアクセスキーを削除しました', 'Saved access key removed', 'Сохранённый ключ доступа удалён', 'Se borró la clave de acceso guardada', 'Gespeicherter Zugangsschlüssel gelöscht', "Clé d'accès enregistrée effacée"],
+    'toast.keyCopied': ['접속 키를 복사했습니다', '已复制访问密钥', 'アクセスキーをコピーしました', 'Access key copied', 'Ключ доступа скопирован', 'Clave de acceso copiada', 'Zugangsschlüssel kopiert', "Clé d'accès copiée"],
+    'toast.addrCopied': ['주소를 복사했습니다', '已复制地址', 'アドレスをコピーしました', 'Address copied', 'Адрес скопирован', 'Dirección copiada', 'Adresse kopiert', 'Adresse copiée'],
+    'off.text': [
+      '{name}에서 이 기기를 사용하고 있습니다. 종료하면 연결이 바로 끊기고, 공유를 다시 켤 때까지 어떤 기기도 접속할 수 없습니다.',
+      '{name} 正在使用此设备。结束后连接会立即断开，在重新开启共享之前，任何设备都无法连接。',
+      '{name} からこのデバイスを使用しています。終了すると接続はすぐに切断され、共有を再びオンにするまでどのデバイスも接続できません。',
+      '{name} is using this device. Ending disconnects it right away, and no device can connect until you turn sharing back on.',
+      '{name} использует это устройство. При завершении соединение сразу прервётся, и ни одно устройство не сможет подключиться, пока вы снова не включите доступ.',
+      '{name} está usando este equipo. Al finalizar, la conexión se cortará de inmediato y ningún equipo podrá conectarse hasta que vuelva a activar el uso compartido.',
+      '{name} verwendet dieses Gerät. Beim Beenden wird die Verbindung sofort getrennt, und kein Gerät kann sich verbinden, bis Sie die Freigabe wieder einschalten.',
+      "{name} utilise cet appareil. Si vous terminez, la connexion sera coupée immédiatement et aucun appareil ne pourra se connecter tant que vous n'aurez pas réactivé le partage.",
+    ],
+    // 대시보드(Rust)가 보내는 알림: rdNotice({ code, ... })
+    'n.noAddr': ['주소를 입력하세요', '请输入地址', 'アドレスを入力してください', 'Enter an address', 'Введите адрес', 'Introduzca una dirección', 'Geben Sie eine Adresse ein', 'Saisissez une adresse'],
+    'n.noKey': ['접속 키가 필요합니다', '需要访问密钥', 'アクセスキーが必要です', 'An access key is required', 'Нужен ключ доступа', 'Se necesita la clave de acceso', 'Ein Zugangsschlüssel ist erforderlich', "Une clé d'accès est requise"],
+    'n.hostLive': ['이 기기가 지금 다른 기기에서 원격 제어되고 있어 연결할 수 없습니다. 그 연결이 끝난 뒤 다시 시도하세요', '此设备正被其他设备远程控制，无法连接。请在该连接结束后重试', 'このデバイスは現在ほかのデバイスから遠隔操作されているため接続できません。その接続が終わってから再度お試しください', 'This device is being remotely controlled by another device, so it cannot connect. Try again after that session ends', 'Это устройство сейчас управляется удалённо с другого устройства, поэтому подключиться нельзя. Повторите попытку после завершения того сеанса', 'Este equipo está siendo controlado de forma remota por otro y no puede conectarse. Inténtelo de nuevo cuando termine esa sesión', 'Dieses Gerät wird gerade von einem anderen Gerät ferngesteuert und kann sich nicht verbinden. Versuchen Sie es nach dem Ende dieser Sitzung erneut', 'Cet appareil est contrôlé à distance par un autre appareil et ne peut pas se connecter. Réessayez une fois cette session terminée'],
+    'n.alreadyOpen': ['{name} 연결 창이 이미 열려 있습니다', '{name} 的连接窗口已打开', '{name} の接続ウィンドウはすでに開いています', 'A connection window for {name} is already open', 'Окно подключения к {name} уже открыто', 'La ventana de conexión con {name} ya está abierta', 'Ein Verbindungsfenster für {name} ist bereits geöffnet', 'Une fenêtre de connexion à {name} est déjà ouverte'],
+    'n.noClient': ['연결 프로그램을 찾을 수 없습니다 ({path})', '找不到连接程序（{path}）', '接続プログラムが見つかりません（{path}）', 'Connection program not found ({path})', 'Программа подключения не найдена ({path})', 'No se encontró el programa de conexión ({path})', 'Verbindungsprogramm nicht gefunden ({path})', 'Programme de connexion introuvable ({path})'],
+    'n.spawn': ['연결 창을 열 수 없습니다: {err}', '无法打开连接窗口：{err}', '接続ウィンドウを開けません: {err}', 'Could not open the connection window: {err}', 'Не удалось открыть окно подключения: {err}', 'No se pudo abrir la ventana de conexión: {err}', 'Verbindungsfenster konnte nicht geöffnet werden: {err}', "Impossible d'ouvrir la fenêtre de connexion : {err}"],
+    // 연결 창 기록 (대시보드)
+    'cev.open': ['{name}에 연결하는 창을 열었습니다', '已打开连接 {name} 的窗口', '{name} に接続するウィンドウを開きました', 'Opened a connection window for {name}', 'Открыто окно подключения к {name}', 'Se abrió la ventana de conexión con {name}', 'Verbindungsfenster für {name} geöffnet', 'Fenêtre de connexion à {name} ouverte'],
+    'cev.close': ['{name} 연결 창을 닫았습니다', '已关闭 {name} 的连接窗口', '{name} の接続ウィンドウを閉じました', 'Closed the connection window for {name}', 'Окно подключения к {name} закрыто', 'Se cerró la ventana de conexión con {name}', 'Verbindungsfenster für {name} geschlossen', 'Fenêtre de connexion à {name} fermée'],
+    // 호스트 기록 (host-status.json 의 한국어 문장을 알아보고 바꾼다: hostText)
+    'hev.off': ['꺼짐: 접속을 받지 않습니다', '已关闭：不接受连接', 'オフ: 接続を受け付けません', 'Off: not accepting connections', 'Выключено: подключения не принимаются', 'Desactivado: no se aceptan conexiones', 'Aus: Es werden keine Verbindungen angenommen', 'Désactivé : aucune connexion acceptée'],
+    'hev.on': ['켜짐: 접속 대기 중 (포트 {port})', '已开启：等待连接（端口 {port}）', 'オン: 接続待機中（ポート {port}）', 'On: waiting for connections (port {port})', 'Включено: ожидание подключений (порт {port})', 'Activado: esperando conexiones (puerto {port})', 'Ein: Wartet auf Verbindungen (Port {port})', 'Activé : en attente de connexions (port {port})'],
+    'hev.listenFail': ['{addr} 에서 대기할 수 없습니다: {err} (2초마다 다시 시도)', '无法在 {addr} 上等待连接：{err}（每 2 秒重试）', '{addr} で待機できません: {err}（2 秒ごとに再試行）', 'Cannot listen on {addr}: {err} (retrying every 2 s)', 'Не удаётся ожидать подключений на {addr}: {err} (повтор каждые 2 с)', 'No se puede escuchar en {addr}: {err} (reintento cada 2 s)', 'Warten auf {addr} nicht möglich: {err} (neuer Versuch alle 2 s)', "Impossible d'écouter sur {addr} : {err} (nouvel essai toutes les 2 s)"],
+    'hev.auth': ['인증 실패: {ip} (접속 키 불일치)', '认证失败：{ip}（访问密钥不匹配）', '認証失敗: {ip}（アクセスキー不一致）', 'Authentication failed: {ip} (access key mismatch)', 'Ошибка аутентификации: {ip} (неверный ключ доступа)', 'Error de autenticación: {ip} (la clave de acceso no coincide)', 'Authentifizierung fehlgeschlagen: {ip} (falscher Zugangsschlüssel)', "Échec de l'authentification : {ip} (clé d'accès incorrecte)"],
+    'hev.blocked': ['차단 중인 주소의 접속 거부: {ip}', '已拒绝来自被阻止地址的连接：{ip}', 'ブロック中のアドレスからの接続を拒否: {ip}', 'Rejected connection from blocked address: {ip}', 'Отклонено подключение с заблокированного адреса: {ip}', 'Conexión rechazada desde una dirección bloqueada: {ip}', 'Verbindung von gesperrter Adresse abgelehnt: {ip}', 'Connexion refusée depuis une adresse bloquée : {ip}'],
+    'hev.version': ['버전 불일치로 거부: {ip} (클라이언트 v{v})', '版本不一致，已拒绝：{ip}（客户端 v{v}）', 'バージョン不一致のため拒否: {ip}（クライアント v{v}）', 'Rejected due to version mismatch: {ip} (client v{v})', 'Отклонено из-за несовпадения версий: {ip} (клиент v{v})', 'Rechazado por versión incompatible: {ip} (cliente v{v})', 'Wegen Versionskonflikt abgelehnt: {ip} (Client v{v})', 'Refusé, version incompatible : {ip} (client v{v})'],
+    'hev.replace': ['같은 기기({ip})의 재접속: 이전 연결을 대신합니다', '同一设备（{ip}）重新连接：替换之前的连接', '同じデバイス（{ip}）の再接続: 以前の接続を置き換えます', 'Reconnect from the same device ({ip}): replacing the previous connection', 'Повторное подключение с того же устройства ({ip}): заменяет прежнее соединение', 'Reconexión desde el mismo equipo ({ip}): sustituye la conexión anterior', 'Erneute Verbindung vom selben Gerät ({ip}): ersetzt die vorherige Verbindung', 'Reconnexion du même appareil ({ip}) : remplace la connexion précédente'],
+    'hev.wait': ['대기: {ip} — {why}', '等待：{ip} — {why}', '待機: {ip} — {why}', 'Waiting: {ip} — {why}', 'Ожидание: {ip} — {why}', 'En espera: {ip} — {why}', 'Wartet: {ip} — {why}', 'En attente : {ip} — {why}'],
+    'why.local': ['이 기기에서 다른 기기에 연결 중', '此设备正在连接其他设备', 'このデバイスはほかのデバイスに接続中', 'this device is connected to another device', 'это устройство подключено к другому', 'este equipo está conectado a otro', 'dieses Gerät ist mit einem anderen verbunden', 'cet appareil est connecté à un autre'],
+    'why.same': ['같은 기기의 다른 창이 사용 중', '同一设备的另一个窗口正在使用', '同じデバイスの別のウィンドウが使用中', 'another window from the same device is in use', 'используется другим окном того же устройства', 'otra ventana del mismo equipo lo está usando', 'ein anderes Fenster desselben Geräts ist aktiv', "une autre fenêtre du même appareil l'utilise"],
+    'why.inUse': ['현재 {ip}에서 사용 중', '{ip} 正在使用', '現在 {ip} が使用中', 'in use by {ip}', 'используется с {ip}', 'en uso por {ip}', 'wird von {ip} verwendet', 'utilisé par {ip}'],
+    'hev.leave': ['대기 중이던 {ip} 의 연결이 끊겼습니다', '等待中的 {ip} 已断开连接', '待機中だった {ip} の接続が切れました', 'Waiting connection from {ip} was dropped', 'Ожидавшее подключение {ip} разорвано', 'Se perdió la conexión en espera de {ip}', 'Wartende Verbindung von {ip} wurde getrennt', 'La connexion en attente de {ip} a été interrompue'],
+    'hev.connect': ['연결됨: {ip} — 제어 시작', '已连接：{ip} — 开始控制', '接続: {ip} — 操作開始', 'Connected: {ip} — control started', 'Подключено: {ip} — управление начато', 'Conectado: {ip} — control iniciado', 'Verbunden: {ip} — Steuerung gestartet', 'Connecté : {ip} — contrôle démarré'],
+    'hev.disconnect': ['연결 종료: {ip} ({reason}) · 평균 프레임 왕복 {rtt}ms', '连接结束：{ip}（{reason}）· 平均帧往返 {rtt}ms', '接続終了: {ip}（{reason}）· 平均フレーム往復 {rtt}ms', 'Disconnected: {ip} ({reason}) · average frame round trip {rtt} ms', 'Соединение завершено: {ip} ({reason}) · средняя задержка кадра {rtt} мс', 'Conexión finalizada: {ip} ({reason}) · ida y vuelta media por fotograma {rtt} ms', 'Verbindung beendet: {ip} ({reason}) · mittlere Bild-Umlaufzeit {rtt} ms', 'Connexion terminée : {ip} ({reason}) · aller-retour moyen par image {rtt} ms'],
+    'reason.host': ['호스트에서 연결을 끊음', '主机断开了连接', 'ホストが切断', 'disconnected by the host', 'отключено хостом', 'desconectado por el host', 'vom Host getrennt', "déconnecté par l'hôte"],
+    'reason.peer': ['상대 기기가 연결을 끊음', '对方设备断开了连接', '相手のデバイスが切断', 'disconnected by the other device', 'отключено другим устройством', 'desconectado por el otro equipo', 'vom anderen Gerät getrennt', "déconnecté par l'autre appareil"],
+    'reason.timeout': ['응답 없음 (네트워크 끊김)', '无响应（网络中断）', '応答なし（ネットワーク切断）', 'no response (network lost)', 'нет ответа (сеть потеряна)', 'sin respuesta (red perdida)', 'keine Antwort (Netzwerk getrennt)', 'pas de réponse (réseau perdu)'],
+    'note.port': ['포트 {port} 를 열 수 없습니다: {err}', '无法打开端口 {port}：{err}', 'ポート {port} を開けません: {err}', 'Cannot open port {port}: {err}', 'Не удаётся открыть порт {port}: {err}', 'No se puede abrir el puerto {port}: {err}', 'Port {port} kann nicht geöffnet werden: {err}', "Impossible d'ouvrir le port {port} : {err}"],
+    'mac.screen': ['화면 기록 권한이 없습니다 → 화면을 보낼 수 없습니다.', '没有屏幕录制权限 → 无法发送屏幕画面。', '画面収録の権限がありません → 画面を送信できません。', 'No Screen Recording permission → the screen cannot be sent.', 'Нет разрешения на запись экрана → изображение не передаётся.', 'Sin permiso de grabación de pantalla → no se puede enviar la pantalla.', 'Keine Berechtigung für Bildschirmaufnahmen → der Bildschirm kann nicht gesendet werden.', "Pas d'autorisation d'enregistrement de l'écran → l'écran ne peut pas être envoyé."],
+    'mac.ax': ['손쉬운 사용 권한이 없습니다 → 키보드/마우스 입력이 전달되지 않습니다.', '没有辅助功能权限 → 无法传递键盘/鼠标输入。', 'アクセシビリティの権限がありません → キーボード/マウス入力が伝わりません。', 'No Accessibility permission → keyboard/mouse input is not delivered.', 'Нет разрешения универсального доступа → ввод с клавиатуры и мыши не передаётся.', 'Sin permiso de accesibilidad → no se transmite la entrada de teclado/ratón.', 'Keine Berechtigung für Bedienungshilfen → Tastatur-/Mauseingaben werden nicht übertragen.', "Pas d'autorisation d'accessibilité → les saisies clavier/souris ne sont pas transmises."],
+    // 호스트가 연결 창에 보내는 대기 안내 (열린 연결 목록에 보임)
+    'hs.local': ['이 기기는 지금 다른 기기에 연결해 사용 중입니다 · 그쪽 연결 창을 닫으면 자동으로 연결됩니다', '远程设备正在连接其他设备 · 关闭那边的连接窗口后将自动连接', '接続先のデバイスはほかのデバイスに接続中です · その接続ウィンドウを閉じると自動的に接続されます', 'The remote device is connected to another device · connects automatically when that window is closed', 'Удалённое устройство подключено к другому · подключение произойдёт автоматически после закрытия того окна', 'El equipo remoto está conectado a otro · se conectará automáticamente al cerrar esa ventana', 'Das entfernte Gerät ist mit einem anderen Gerät verbunden · die Verbindung erfolgt automatisch, sobald dieses Fenster geschlossen wird', "L'appareil distant est connecté à un autre appareil · connexion automatique à la fermeture de cette fenêtre"],
+    'hs.same': ['이 기기의 다른 Miles Desktop 창이 이미 연결되어 있습니다 · 그 창을 닫으면 자동으로 연결됩니다', '此设备上的另一个 Miles Desktop 窗口已连接 · 关闭该窗口后将自动连接', 'このデバイスの別の Miles Desktop ウィンドウがすでに接続しています · そのウィンドウを閉じると自動的に接続されます', 'Another Miles Desktop window on this device is already connected · connects automatically when it is closed', 'Другое окно Miles Desktop на этом устройстве уже подключено · подключение произойдёт автоматически после его закрытия', 'Otra ventana de Miles Desktop de este equipo ya está conectada · se conectará automáticamente al cerrarla', 'Ein anderes Miles-Desktop-Fenster auf diesem Gerät ist bereits verbunden · die Verbindung erfolgt automatisch, sobald es geschlossen wird', 'Une autre fenêtre Miles Desktop de cet appareil est déjà connectée · connexion automatique à sa fermeture'],
+    'hs.inUse': ['다른 기기({who})가 사용 중입니다 · 사용이 끝나면 자동으로 연결됩니다', '其他设备（{who}）正在使用 · 使用结束后将自动连接', 'ほかのデバイス（{who}）が使用中です · 使用が終わると自動的に接続されます', 'Another device ({who}) is using it · connects automatically when it is free', 'Устройство занято ({who}) · подключение произойдёт автоматически, когда оно освободится', 'Otro equipo ({who}) lo está usando · se conectará automáticamente cuando quede libre', 'Ein anderes Gerät ({who}) verwendet es · die Verbindung erfolgt automatisch, sobald es frei ist', "Un autre appareil ({who}) l'utilise · connexion automatique dès qu'il sera libre"],
+  };
+  const LANG_IDX = Object.fromEntries(LANGS.map((l, i) => [l[0], i]));
+  let lang = LANG_IDX[document.documentElement.lang] !== undefined ? document.documentElement.lang : 'ko';
+  const locale = () => LANGS[LANG_IDX[lang]][2];
+  /** 글 (값은 그대로). 값이 없는 {키} 는 그 키의 글로 */
+  function t(k, p) {
+    const row = T[k];
+    let s = row ? (row[LANG_IDX[lang]] ?? row[3] ?? row[0]) : k;
+    return s.replace(/\{([\w.]+)\}/g, (all, n) => (p && n in p ? String(p[n]) : (T[n] ? t(n) : all)));
+  }
+  /** HTML 로 넣을 글: 값은 이스케이프하고, 글 자체의 <b>·<br> 은 그대로 */
+  function th(k, p) {
+    const q = {};
+    for (const n in p || {}) q[n] = esc(p[n]);
+    return t(k, q);
+  }
+
+  // 호스트·연결 창이 보내는 한국어 문장을 알아보고 지금 언어로 바꾼다.
+  // (예전 버전 호스트도 같은 문장을 보내므로 호스트를 바꾸지 않고 여기서 처리. 모르는 문장은 그대로 보여 준다)
+  const HOST_TEXT = [
+    [/^꺼짐: 접속을 받지 않습니다$/, 'hev.off', []],
+    [/^켜짐: 접속 대기 중 \(포트 (\d+)\)$/, 'hev.on', ['port']],
+    [/^(.+?) 에서 대기할 수 없습니다: (.*) \(2초마다 다시 시도\)$/, 'hev.listenFail', ['addr', 'err']],
+    [/^인증 실패: (\S+) \(접속 키 불일치\)$/, 'hev.auth', ['ip']],
+    [/^차단 중인 주소의 접속 거부: (\S+)$/, 'hev.blocked', ['ip']],
+    [/^버전 불일치로 거부: (\S+) \(클라이언트 v(\d+)\)$/, 'hev.version', ['ip', 'v']],
+    [/^같은 기기\((\S+)\)의 재접속: 이전 연결을 대신합니다$/, 'hev.replace', ['ip']],
+    [/^대기: (\S+) — (.*)$/, 'hev.wait', ['ip', 'why']],
+    [/^대기 중이던 (\S+) 의 연결이 끊겼습니다$/, 'hev.leave', ['ip']],
+    [/^연결됨: (\S+) — 제어 시작$/, 'hev.connect', ['ip']],
+    [/^연결 종료: (\S+) \((.*)\) · 평균 프레임 왕복 (\d+)ms$/, 'hev.disconnect', ['ip', 'reason', 'rtt']],
+    [/^이 기기에서 다른 기기에 연결 중$/, 'why.local', []],
+    [/^같은 기기의 다른 창이 사용 중$/, 'why.same', []],
+    [/^현재 (\S*)에서 사용 중$/, 'why.inUse', ['ip']],
+    [/^호스트에서 연결을 끊음$/, 'reason.host', []],
+    [/^상대 기기가 연결을 끊음$/, 'reason.peer', []],
+    [/^응답 없음 \(네트워크 끊김\)$/, 'reason.timeout', []],
+    [/^포트 (\d+) 를 열 수 없습니다: (.*)$/, 'note.port', ['port', 'err']],
+    [/^화면 기록 권한이 없습니다/, 'mac.screen', []],
+    [/^손쉬운 사용 권한이 없습니다/, 'mac.ax', []],
+    [/^이 기기는 지금 다른 기기에 연결해 사용 중입니다/, 'hs.local', []],
+    [/^이 기기의 다른 Miles Desktop 창이 이미 연결되어 있습니다/, 'hs.same', []],
+    [/^다른 기기\((.*)\)가 사용 중입니다/, 'hs.inUse', ['who']],
+  ];
+  function hostText(m) {
+    m = String(m ?? '');
+    if (lang === 'ko') return m;
+    for (const [re, key, names] of HOST_TEXT) {
+      const r = re.exec(m);
+      if (!r) continue;
+      const p = {};
+      names.forEach((n, i) => { p[n] = r[i + 1]; });
+      // 안쪽 문장(대기 이유, 끊긴 이유)도 바꾼다
+      if (p.why) p.why = hostText(p.why);
+      if (p.reason) p.reason = hostText(p.reason);
+      if (p.who === '다른 기기') p.who = t('otherDevice');
+      return t(key, p);
+    }
+    return m;
+  }
+
+  let S = null;              // 마지막 상태
+  let tab = null;
+  let pending = null;        // 공유 켜기/끄기 대기 { want, until }
+  let opening = {};          // 연결 창 여는 중 { host: until }
+  let keyShown = false;
+  let hist = [], histKey = null;
+  let keyTarget = null;      // 키 입력 대상 { host, name }
+
+  // ── 도우미 ─────────────────────────────
+  const devices = () => (S && S.tailscale && S.tailscale.devices) || [];
+  const byIp = (ip) => devices().find((d) => d.ip === ip) || null;
+  function nameOf(ip) {
+    if (!ip) return t('unknownDevice');
+    if (ip.startsWith('127.') || ip === '::1') return t('localTest');
+    const d = byIp(ip);
+    return d ? (d.name || t('device')) : ip;
+  }
+  function osIcon(os) {
+    const o = (os || '').toLowerCase();
+    if (o === 'macos') return 'laptop';
+    if (o === 'ios' || o === 'android') return 'phone';
+    return 'monitor';
+  }
+  function osLabel(os) {
+    const o = (os || '').toLowerCase();
+    return { macos: 'macOS', windows: 'Windows', linux: 'Linux', ios: 'iOS', android: 'Android' }[o] || (os || t('device'));
+  }
+  function dur(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    if (h) return t('dur.hm', { h, m });
+    if (m) return t('dur.ms', { m, s: sec });
+    return t('dur.s', { s: sec });
+  }
+  function ago(ts, now) {
+    const d = Math.max(0, (now - ts) / 1000);
+    if (d < 45) return t('justNow');
+    if (d < 3600) {
+      try { return new Intl.RelativeTimeFormat(locale(), { numeric: 'always' }).format(-Math.max(1, Math.round(d / 60)), 'minute'); } catch (e) {}
+    }
+    const dt = new Date(ts), n = new Date(now);
+    const hm = dt.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+    if (dt.toDateString() === n.toDateString()) return hm;
+    return `${dt.toLocaleDateString(locale(), { month: 'short', day: 'numeric' })} ${hm}`;
+  }
+  function lastSeen(iso, now) {
+    if (!iso || iso.startsWith('0001')) return '';
+    const v = Date.parse(iso);
+    return isNaN(v) ? '' : ago(v, now);
+  }
+  function toast(text, err) {
+    $('toastText').textContent = text;
+    $('toast').classList.toggle('err', !!err);
+    $('toastIco').innerHTML = `<use href="#i-${err ? 'alert' : 'check'}"/>`;
+    $('toast').classList.add('show');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => $('toast').classList.remove('show'), err ? 4200 : 1800);
+  }
+  const savedFor = (host) => ((S && S.client && S.client.saved) || []).find((s) => s.host === host);
+  const viewerFor = (host) => ((S && S.client && S.client.viewers) || []).find((v) => v.host === host);
+
+  // ── 탭 ─────────────────────────────────
+  function setTab(v) {
+    tab = v;
+    try { localStorage.setItem('rd.tab', v); } catch (e) {}
+    document.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.tab === v));
+    document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('on', s.id === 'tab-' + v));
+  }
+  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+  // ── 이 기기 공유 ─────────────────────────
+  function hostState(s) {
+    if (!s.hostSupported) return 'unsupported';
+    if (!s.running) return s.flagOff ? 'off' : (s.hostInstalled ? 'stopped' : 'missing');
+    const h = s.host || {};
+    if (s.flagOff || h.state === 'off') return 'off';
+    if (h.state === 'error') return 'error';
+    if (h.active) return 'live';
+    return 'ready';
+  }
+
+  function renderShare() {
+    const st = hostState(S);
+    if (pending) {
+      const done = (pending.want === 'off' && st === 'off') || (pending.want === 'on' && (st === 'ready' || st === 'live'));
+      if (done || Date.now() > pending.until) pending = null;
+    }
+    const on = st === 'ready' || st === 'live';
+    let pill = ['', '-'], title, sub;
+    if (pending) {
+      pill = ['', t(pending.want === 'on' ? 'pill.turningOn' : 'pill.turningOff')];
+      title = t(pending.want === 'on' ? 'st.turningOn' : 'st.turningOff');
+      sub = th('sub.wait');
+    } else if (st === 'live') {
+      pill = ['on', 'ON'];
+      title = t('st.live');
+      sub = th('sub.live', { name: nameOf(S.host.active.addr) });
+    } else if (st === 'ready' && S.clientBusy) {
+      pill = ['on', 'ON'];
+      title = t('st.held');
+      sub = th('sub.held');
+    } else if (st === 'ready') {
+      pill = ['on', 'ON'];
+      title = t('st.ready');
+      sub = th('sub.ready');
+    } else if (st === 'off') {
+      pill = ['off', 'OFF'];
+      title = t('st.off');
+      sub = th('sub.off');
+    } else if (st === 'stopped') {
+      pill = ['off', 'OFF'];
+      title = t('st.stopped');
+      sub = th('sub.stopped');
+    } else if (st === 'missing') {
+      pill = ['off', 'OFF'];
+      title = t('st.missing');
+      sub = th('sub.missing');
+    } else if (st === 'unsupported') {
+      pill = ['', t('pill.soon')];
+      title = t('st.unsupported');
+      sub = th('sub.unsupported');
+    } else {
+      pill = ['off', 'OFF'];
+      title = t('st.error');
+      sub = esc(hostText(S.host && S.host.note) || t('unknownError'));
+    }
+    $('pill').className = 'pill ' + pill[0];
+    $('pillLed').className = 'led ' + (pending ? 'busy' : pill[0]);
+    $('pillText').textContent = pill[1];
+    $('stTitle').textContent = title;
+    $('stSub').innerHTML = sub;
+    const sw = $('powerSw');
+    const swOn = pending ? pending.want === 'on' : on;
+    sw.className = 'switch' + (swOn ? ' on' : '') + (pending ? ' busy' : '');
+    sw.setAttribute('aria-checked', String(swOn));
+    sw.disabled = st === 'unsupported' || st === 'missing';
+    sw.title = t(swOn ? 'sw.turnOff' : 'sw.turnOn');
+    renderSession(st);
+    renderInfo(st);
+    renderEvents($('hostEvents'), ((S.host && S.host.events) || []), HOST_EV, (e) => hostText(e.m), t('hostEv.empty'));
+  }
+
+  function renderSession(st) {
+    const body = $('sessionBody');
+    const h = S.host || {};
+    const waiting = h.waiting || [];
+    if (st === 'live') {
+      const a = h.active;
+      const key = `${a.addr}|${a.since}`;
+      if (histKey !== key) { hist = []; histKey = key; }
+      hist.push(a.kbps || 0);
+      if (hist.length > 90) hist.shift();
+      const d = byIp(a.addr);
+      const conn = d ? (d.direct ? t('conn.direct') : (d.relay ? t('conn.relay', { r: d.relay }) : '')) : '';
+      const mbps = (a.kbps || 0) / 1000;
+      body.innerHTML = `
+        <div class="who">
+          <div class="who-ic">${icon(osIcon(d && d.os))}</div>
+          <div style="min-width:0">
+            <div class="who-name">${esc(nameOf(a.addr))}</div>
+            <div class="who-sub num">${esc(a.addr)}${conn ? ' · ' + esc(conn) : ''} · ${esc(t('live.for', { d: dur(S.now - a.since) }))}</div>
+          </div>
+        </div>
+        <div class="metrics num">
+          <div class="metric"><div class="k">${esc(t('m.rtt'))}</div><div class="v">${a.rtt ? Math.round(a.rtt) : '-'}<small>ms</small></div></div>
+          <div class="metric"><div class="k">${esc(t('m.fps'))}</div><div class="v">${Math.round(a.fps || 0)}<small>fps</small></div></div>
+          <div class="metric"><div class="k">${esc(t('m.rate'))}</div><div class="v">${mbps >= 10 ? mbps.toFixed(0) : mbps.toFixed(1)}<small>Mbps</small></div></div>
+          <div class="metric"><div class="k">${esc(t('m.res'))}</div><div class="v" style="font-size:18px">${a.w && a.h ? `${a.w}×${a.h}` : '-'}</div></div>
+        </div>
+        <div class="spark"><span class="lbl">${esc(t('spark'))}</span>${spark()}</div>
+        ${waiting.length ? `<div class="queue">${esc(t('queue'))} ${waiting.map((ip) => `<span class="tag">${esc(nameOf(ip))}</span>`).join('')}</div>` : ''}`;
+      return;
+    }
+    hist = []; histKey = null;
+    if (st === 'ready') {
+      body.innerHTML = `<div class="idle"><b>${esc(t('idle.none'))}</b><span>${waiting.length ? th('idle.preparing', { names: waiting.map(nameOf).join(', ') }) : th('idle.one')}</span>
+        <div class="steps">
+          <div class="step"><i>1</i><div>${th('step1')}</div></div>
+          <div class="step"><i>2</i><div>${th('step2', { name: selfName() })}</div></div>
+          <div class="step"><i>3</i><div>${th('step3')}</div></div>
+        </div></div>`;
+    } else if (st === 'unsupported') {
+      body.innerHTML = `<div class="idle"><b>${esc(t('unsup.title'))}</b><span>${th('unsup.body')}</span></div>`;
+    } else if (st === 'off' || st === 'stopped') {
+      body.innerHTML = `<div class="idle"><b>${esc(t('offIdle.title'))}</b><span>${th('offIdle.body')}</span></div>`;
+    } else {
+      body.innerHTML = `<div class="idle"><b>${esc(t('errIdle.title'))}</b><span>${esc(hostText(S.host && S.host.note) || t('errIdle.log'))}</span></div>`;
+    }
+  }
+
+  function spark() {
+    const W = 600, H = 92, n = 90;
+    if (hist.length < 2) return '';
+    const max = Math.max(500, ...hist) * 1.2;
+    const pts = hist.map((v, i) => [((n - hist.length + i) / (n - 1)) * W, H - 4 - (v / max) * (H - 26)]);
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+    const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${H} L${pts[0][0].toFixed(1)},${H} Z`;
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--text);stop-opacity:.14"/><stop offset="1" style="stop-color:var(--text);stop-opacity:0"/></linearGradient></defs>
+      <path d="${area}" fill="url(#sg)"/>
+      <path d="${line}" fill="none" style="stroke:var(--text);stroke-opacity:.85" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    </svg>`;
+  }
+
+  function selfName() {
+    const ts = S.tailscale || {};
+    return ts.selfName || (S.host && S.host.host) || S.computerName || t('thisDevice');
+  }
+
+  function renderInfo(st) {
+    const ts = S.tailscale || {};
+    $('selfName').textContent = selfName();
+    $('ipVal').textContent = ts.selfIp || '-';
+    $('portVal').textContent = (S.host && S.host.port) || S.port || '-';
+    const k = S.key || '';
+    $('keyVal').textContent = !k ? t('key.none') : (keyShown ? k : k.replace(/[A-Za-z0-9]/g, '•'));
+    $('keyEye').innerHTML = icon(keyShown ? 'eye-off' : 'eye');
+    $('keyEye').title = t(keyShown ? 'info.hideKey' : 'info.showKey');
+    $('infoCard').style.opacity = st === 'unsupported' ? '.5' : '';
+    $('openFolder').style.display = S.os === 'windows' ? '' : 'none';
+  }
+
+  const HOST_EV = {
+    on: 'on', connect: 'on', off: 'off', auth: 'off', blocked: 'off', error: 'off', version: 'off',
+  };
+  const CLIENT_EV = { open: 'on', error: 'off' };
+  // 연결 창 기록: 대시보드가 { k, name, reason } 으로 남긴다 (예전 형식 { m } 도 그대로 보여 줌)
+  function clientText(e) {
+    if (e.k === 'open' && e.name != null) return t('cev.open', { name: e.name });
+    if (e.k === 'close' && e.name != null) return t('cev.close', { name: e.name });
+    if (e.k === 'error' && e.name != null) return `${e.name}: ${e.reason || ''}`;
+    return e.m || '';
+  }
+  function prettyEvent(text) {
+    // 주소를 기기 이름으로 바꿔서 보여준다
+    return esc(text).replace(/\b(\d{1,3}(?:\.\d{1,3}){3})(:\d+)?\b/g, (all, ip) => {
+      const n = nameOf(ip);
+      return n !== ip ? `<b>${esc(n)}</b>` : all;
+    });
+  }
+  function renderEvents(el, list, map, text, emptyText) {
+    const evs = list.slice().reverse().slice(0, 30);
+    if (!evs.length) { el.innerHTML = `<div class="empty">${esc(emptyText)}</div>`; return; }
+    el.innerHTML = evs.map((e) => `<div class="ev"><i class="led ${map[e.k] || ''}"></i>
+      <div class="ev-m">${prettyEvent(text(e))}<div class="ev-t">${esc(ago(e.t, S.now))}</div></div></div>`).join('');
+  }
+
+  // 연결 창 상태 글: 연결 창 로그의 한국어 줄("원격 화면 1920x1080 (모니터 1/1)")을 지금 언어로
+  function viewerText(v) {
+    if (v.state === 'connected') {
+      const r = /^원격 화면 (\d+x\d+) \(모니터 (\d+)\/(\d+)\)/.exec(v.status || '');
+      if (!r) return t('v.connected');
+      return [t('v.connected'), r[1], r[3] !== '1' ? t('v.monitor', { i: r[2], n: r[3] }) : ''].filter(Boolean).join(' · ');
+    }
+    if (v.state === 'waiting') return v.status ? hostText(v.status) : t('v.waiting');
+    if (v.state === 'retrying') return t('v.retrying');
+    if (v.state === 'connecting') return t('v.connecting');
+    return v.status || '';
+  }
+
+  // ── 다른 기기에 연결 ─────────────────────
+  function renderConnect() {
+    const ts = S.tailscale || {};
+    const now = Date.now();
+    for (const h in opening) if (opening[h] < now || viewerFor(h)) delete opening[h];
+    const ds = devices().slice().sort((a, b) => b.online - a.online || (a.name || '').localeCompare(b.name || ''));
+    const online = ds.filter((d) => d.online).length;
+    $('devCount').textContent = ds.length ? t('devCount', { on: online, all: ds.length }) : '';
+    const ips = new Set(ds.map((d) => d.ip));
+    const extra = ((S.client && S.client.saved) || []).filter((s) => !ips.has(s.host));
+    let html = '';
+    if (S.hostLive) {
+      html += `<div class="empty" style="color:var(--red)">${th('hostLive.block')}</div>`;
+    }
+    if (!ds.length) {
+      html += `<div class="empty">${th(ts.state === 'Running' ? 'ts.noPeers' : 'ts.down')}</div>`;
+    }
+    html += ds.map((d) => deviceRow({ host: d.ip, name: d.name || t('device'), os: d.os, online: d.online, sub: d.online
+      ? `${t('dev.online')} · ${osLabel(d.os)} · ${d.ip}${d.direct ? '' : (d.relay ? ' · ' + t('dev.relay') : '')}`
+      : `${t('dev.offline')} · ${lastSeen(d.lastSeen, S.now) ? t('dev.lastSeen', { t: lastSeen(d.lastSeen, S.now) }) : osLabel(d.os)}` })).join('');
+    if (extra.length) {
+      html += `<div class="section-label">${esc(t('saved.label'))}</div>` + extra.map((s) => deviceRow({ host: s.host, name: s.name || s.host, os: '', online: null, sub: s.host })).join('');
+    }
+    $('devList').innerHTML = html;
+
+    const vs = (S.client && S.client.viewers) || [];
+    $('viewerList').innerHTML = vs.length ? vs.map((v) => {
+      const led = { connected: 'on', waiting: 'busy', retrying: 'off', connecting: 'busy' }[v.state] || 'busy';
+      return `<div class="row">
+        <div class="ic">${icon(osIcon((byIp(v.host) || {}).os))}</div>
+        <div class="main"><div class="name"><span class="n">${esc(v.name)}</span></div>
+          <div class="sub"><i class="led ${led}"></i><span>${esc(viewerText(v))}</span><span class="t">· ${esc(dur(S.now - v.since))}</span></div></div>
+        <div class="acts"><button class="btn danger sm" data-close="${v.id}">${esc(t('btn.disconnect'))}</button></div></div>`;
+    }).join('') : `<div class="empty">${th('viewers.empty')}</div>`;
+    if (S.client && S.client.clientInstalled === false) {
+      $('viewerList').innerHTML += `<div class="empty" style="color:var(--red)">${th('client.missing')}</div>`;
+    }
+    renderEvents($('clientEvents'), (S.client && S.client.events) || [], CLIENT_EV, clientText, t('clientEv.empty'));
+  }
+
+  function deviceRow(d) {
+    const saved = savedFor(d.host);
+    const open = viewerFor(d.host);
+    const busy = opening[d.host];
+    const led = d.online === null ? '' : (d.online ? 'on' : 'off');
+    let btn;
+    if (open) btn = `<button class="btn ghost sm" disabled>${esc(t('v.connected'))}</button>`;
+    else if (busy) btn = `<button class="btn ghost sm" disabled>${esc(t('btn.opening'))}</button>`;
+    else btn = `<button class="btn primary sm" data-connect="${esc(d.host)}" data-name="${esc(d.name)}"${d.online === false || S.hostLive ? ' disabled' : ''}>${esc(t('btn.connect'))}</button>`;
+    return `<div class="row${d.online === false ? ' dim' : ''}">
+      <div class="ic">${icon(osIcon(d.os))}</div>
+      <div class="main"><div class="name"><span class="n">${esc(d.name)}</span>${saved ? `<span class="tag">${esc(t('tag.keySaved'))}</span>` : ''}</div>
+        <div class="sub">${led ? `<i class="led ${led}"></i>` : ''}<span>${esc(d.sub)}</span></div></div>
+      <div class="acts">${saved ? `<button class="icon-btn" data-forget="${esc(d.host)}" title="${esc(t('forget.title'))}">${icon('x')}</button>` : ''}${btn}</div></div>`;
+  }
+
+  function paintKeyText() {
+    if (!keyTarget) return;
+    const host = keyTarget.name !== keyTarget.host ? ` (${keyTarget.host})` : '';
+    $('keyText').innerHTML = th('key.text', { name: keyTarget.name, host });
+  }
+  function connect(host, name) {
+    host = (host || '').trim();
+    if (!host) return;
+    if (viewerFor(host)) { toast(t('toast.alreadyOpen', { name: name || host })); return; }
+    if (S.hostLive) { toast(t('toast.hostLive')); return; }
+    if (savedFor(host)) {
+      opening[host] = Date.now() + 6000;
+      send({ cmd: 'connect', host, name, key: '', remember: true });
+      render();
+      return;
+    }
+    keyTarget = { host, name: name || host };
+    paintKeyText();
+    $('keyInput').value = '';
+    $('keyModal').classList.add('show');
+    setTimeout(() => $('keyInput').focus(), 60);
+  }
+  function submitKey() {
+    const key = $('keyInput').value.trim();
+    if (!keyTarget || !key) { $('keyInput').focus(); return; }
+    opening[keyTarget.host] = Date.now() + 6000;
+    send({ cmd: 'connect', host: keyTarget.host, name: keyTarget.name, key, remember: $('keyRemember').checked });
+    $('keyModal').classList.remove('show');
+    keyTarget = null;
+    render();
+  }
+
+  // ── 전체 ───────────────────────────────
+  function render() {
+    if (!S) return;
+    const ts = S.tailscale || {};
+    const c = { Running: 'on', Stopped: 'off', NeedsLogin: 'off', Starting: 'busy', Missing: 'off' }[ts.state] || '';
+    $('tsLed').className = 'led ' + c;
+    const known = ['Running', 'Stopped', 'NeedsLogin', 'Starting', 'Missing'].includes(ts.state);
+    $('tsText').innerHTML = `Tailscale <b>${esc(t(known ? 'ts.' + ts.state : 'ts.unknown'))}</b>`;
+    $('footInfo').textContent = [selfName(), ts.selfIp].filter(Boolean).join(' · ');
+    $('ver').textContent = S.panelVersion || '-';
+    if (!tab) {
+      let saved = null;
+      try { saved = localStorage.getItem('rd.tab'); } catch (e) {}
+      setTab(saved === 'share' || saved === 'connect' ? saved : (S.hostSupported ? 'share' : 'connect'));
+    }
+    renderShare();
+    renderConnect();
+    if ($('offModal').classList.contains('show')) paintOffText();
+  }
+
+  window.rdUpdate = (s) => {
+    S = s;
+    send({ cmd: 'beat' });
+    render();
+    $('app').classList.add('ready');
+  };
+  // 대시보드의 알림: { code, name, path, err } (예전 형식: 글 그대로)
+  window.rdNotice = (n) => {
+    opening = {};
+    toast(typeof n === 'string' ? n : t('n.' + n.code, n), true);
+    render();
+  };
+
+  // ── 동작 ───────────────────────────────
+  function setPower(on) {
+    pending = { want: on ? 'on' : 'off', until: Date.now() + 10000 };
+    send({ cmd: 'power', on });
+    render();
+  }
+  function paintOffText() {
+    if (S && S.host && S.host.active) $('offText').textContent = t('off.text', { name: nameOf(S.host.active.addr) });
+  }
+  $('powerSw').addEventListener('click', () => {
+    if (!S) return;
+    const st = hostState(S);
+    if (st === 'live') {
+      paintOffText();
+      $('offModal').classList.add('show');
+      return;
+    }
+    setPower(!(st === 'ready'));
+  });
+  $('offCancel').addEventListener('click', () => $('offModal').classList.remove('show'));
+  $('offOk').addEventListener('click', () => { $('offModal').classList.remove('show'); setPower(false); });
+  $('keyCancel').addEventListener('click', () => { $('keyModal').classList.remove('show'); keyTarget = null; });
+  $('keyOk').addEventListener('click', submitKey);
+  $('keyInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitKey(); });
+  document.querySelectorAll('.scrim').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) m.classList.remove('show'); }));
+  $('directGo').addEventListener('click', () => { connect($('directAddr').value, ''); });
+  $('directAddr').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect($('directAddr').value, ''); });
+
+  document.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-connect]');
+    if (c && !c.disabled) connect(c.dataset.connect, c.dataset.name);
+    const x = e.target.closest('[data-close]');
+    if (x) { send({ cmd: 'close', id: Number(x.dataset.close) }); x.disabled = true; }
+    const f = e.target.closest('[data-forget]');
+    if (f) { send({ cmd: 'forget', host: f.dataset.forget }); toast(t('toast.forgot')); }
+    const cp = e.target.closest('[data-copy]');
+    if (cp && S) {
+      const text = cp.dataset.copy === 'key' ? S.key : (S.tailscale && S.tailscale.selfIp);
+      if (text) { send({ cmd: 'copy', text }); toast(t(cp.dataset.copy === 'key' ? 'toast.keyCopied' : 'toast.addrCopied')); }
+    }
+    if (!e.target.closest('#langWrap')) closeLangMenu();
+  });
+  $('keyEye').addEventListener('click', () => { keyShown = !keyShown; if (S) renderInfo(hostState(S)); });
+
+  // 화면 테마 (다크 / 라이트). 선택은 상태 폴더에 저장되어 다음에 열 때도 유지된다
+  function paintThemeBtn() {
+    const light = document.documentElement.dataset.theme === 'light';
+    $('themeBtn').innerHTML = icon(light ? 'moon' : 'sun');
+    $('themeBtn').title = t(light ? 'theme.toDark' : 'theme.toLight');
+  }
+  $('themeBtn').addEventListener('click', () => {
+    const light = document.documentElement.dataset.theme !== 'light';
+    if (light) document.documentElement.dataset.theme = 'light';
+    else delete document.documentElement.dataset.theme;
+    paintThemeBtn();
+    send({ cmd: 'theme', light });
+  });
+
+  // 언어. 선택은 상태 폴더(ui-lang)에 저장되고, 새로 여는 연결 창도 이 언어를 쓴다
+  function applyStatic() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = th(el.dataset.i18nHtml); });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    document.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
+    $('langName').textContent = LANGS[LANG_IDX[lang]][1];
+    $('langMenu').innerHTML = LANGS.map(([code, name]) =>
+      `<button role="menuitemradio" aria-checked="${code === lang}" class="${code === lang ? 'on' : ''}" data-lang="${code}" lang="${code}">${icon('check')}<span>${esc(name)}</span><span class="code">${code.toUpperCase()}</span></button>`).join('');
+    paintThemeBtn();
+    paintKeyText();
+  }
+  function closeLangMenu() {
+    $('langMenu').classList.remove('show');
+    $('langBtn').setAttribute('aria-expanded', 'false');
+  }
+  $('langBtn').addEventListener('click', () => {
+    const open = !$('langMenu').classList.contains('show');
+    $('langMenu').classList.toggle('show', open);
+    $('langBtn').setAttribute('aria-expanded', String(open));
+    if (open) { const on = $('langMenu').querySelector('button.on'); if (on) on.focus(); }
+  });
+  $('langMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lang]');
+    if (!b) return;
+    closeLangMenu();
+    $('langBtn').focus();
+    if (b.dataset.lang === lang) return;
+    lang = b.dataset.lang;
+    applyStatic();
+    render();
+    send({ cmd: 'lang', lang });
+  });
+  $('langMenu').addEventListener('keydown', (e) => {
+    const items = [...$('langMenu').querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+    } else if (e.key === 'Tab') {
+      closeLangMenu();
+    }
+  });
+  applyStatic();
+
+  $('openLog').addEventListener('click', () => send({ cmd: 'openLog' }));
+  $('openFolder').addEventListener('click', () => send({ cmd: 'openFolder' }));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if ($('langMenu').classList.contains('show')) { closeLangMenu(); $('langBtn').focus(); return; }
+      document.querySelectorAll('.scrim').forEach((m) => m.classList.remove('show'));
+    }
+    const mod = e.ctrlKey || e.metaKey;
+    if ((mod && ['r', 'p', 'f', 'u', '+', '-', '=', '0'].includes(e.key.toLowerCase())) || e.key === 'F5') e.preventDefault();
+  });
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+  send({ cmd: 'ready' });
+})();
+</script>
+</body>
+</html>

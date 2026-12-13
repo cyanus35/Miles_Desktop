@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+1 ICON "Miles_Desktop.ico"
+
+1 VERSIONINFO
+FILEVERSION     0,5,2,0
+PRODUCTVERSION  0,5,2,0
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041204B0"
+    BEGIN
+      VALUE "CompanyName",      "Miles Desktop"
+      VALUE "FileDescription",  "Miles Desktop"
+      VALUE "FileVersion",      "0.5.2"
+      VALUE "InternalName",     "Miles Desktop"
+      VALUE "OriginalFilename", "Miles_Desktop.exe"
+      VALUE "ProductName",      "Miles Desktop"
+      VALUE "ProductVersion",   "0.5.2"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0412, 1200
+  END
+END

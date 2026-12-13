@@ -1,0 +1,19 @@
+[package]
+name = "miles-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Miles Desktop 공통 모듈: 프로토콜, 암호화 채널, 설정 파서"
+
+[dependencies]
+snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+] }

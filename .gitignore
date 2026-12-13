@@ -1,0 +1,20 @@
+# 빌드 결과
+/target/
+/release/
+/dist/
+
+# 로컬 백업·로그·설정 (접속 키가 들어 있을 수 있음)
+/backup/
+*.log
+*.conf
+devices.json
+host-status.json
+host-disabled
+ui-theme
+ui-lang
+
+# 편집기·OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
