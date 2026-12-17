@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" alt="Miles Desktop">
+
 # Miles Desktop
 
 [English](README.en.md) · [다운로드](../../releases/latest) · [변경 내역](CHANGELOG.md)
@@ -6,7 +8,7 @@ Miles Desktop은 내가 가진 기기끼리 화면을 주고받는 가벼운 원
 다른 방에 있는 PC를 노트북에서 그대로 쓰거나, 맥에서 윈도우 PC를 조작할 때 쓰면 됩니다.
 
 프로그램 하나로 두 가지를 다 합니다. 이 기기를 공유해서 다른 기기가 들어오게 할 수도 있고, 반대로 다른 기기에 접속할 수도 있습니다.
-주고받는 건 화면, 키보드, 마우스, 그리고 텍스트 클립보드뿐입니다. 꼭 필요한 것만 남겨서 가볍게 만들었습니다.
+주고받는 건 화면과 소리, 키보드, 마우스, 그리고 텍스트 클립보드뿐입니다. 꼭 필요한 것만 남겨서 가볍게 만들었습니다.
 
 - Windows 10/11과 macOS(Intel, Apple 실리콘)에서 동작합니다. 윈도우끼리, 맥끼리, 윈도우와 맥 사이 어느 쪽이든 연결됩니다.
 - 화면에서 바뀐 부분만 보내기 때문에, 화면이 가만히 있을 때는 데이터가 거의 오가지 않습니다.
@@ -17,6 +19,7 @@ Miles Desktop은 내가 가진 기기끼리 화면을 주고받는 가벼운 원
 |---|---|---|
 | 다른 기기에 연결 | ✓ | ✓ |
 | 이 기기 공유 | ✓ | ✓ (macOS 12.3 이상) |
+| 이 기기의 소리 보내기 | ✓ | ✓ (macOS 13 이상) |
 
 ## 다운로드
 
@@ -112,6 +115,7 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 
 - **F** — 전체 화면
 - **M** — 다음 모니터 (상대 PC에 모니터가 여러 대일 때)
+- **S** — 소리 끄기 / 다시 켜기
 - **Q** — 원격 화면 창 닫기
 
 ### 맥에서 윈도우를 쓸 때
@@ -134,6 +138,13 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 
 원격 화면 창이 앞에 있으면 Win 키, Alt+Tab, Alt+F4 같은 단축키도 상대 PC로 갑니다. Ctrl+Alt+Del만은 항상 내 PC에서 동작합니다.
 
+### 소리
+
+상대 기기에서 나는 소리는 지금 쓰는 기기에서도 함께 들립니다. 따로 켤 것은 없고, 양쪽 모두 0.6.0 이상이면 됩니다.
+듣고 싶지 않을 때는 위의 **S** 단축키로 끄세요. 항상 끈 채로 시작하고 싶다면 `client.conf`에 `audio = false`를 넣으면 됩니다.
+
+마이크 소리는 보내지 않습니다.
+
 ### 클립보드
 
 텍스트는 양쪽으로 복사하고 붙여 넣을 수 있습니다. 내 기기에서 복사한 내용은 원격 화면 창을 클릭할 때 상대 쪽으로 넘어갑니다.
@@ -155,6 +166,8 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 | `max_fps` | `60` | 초당 최대 프레임 |
 | `bitrate_kbps` | `20000` | 화질. 회선이 느리면 `8000` 정도로 낮춰 보세요 |
 | `downscale` | `auto` | 화면 축소. `auto`는 4K 이상일 때만 절반으로 줄입니다 |
+| `audio` | `true` | 이 기기의 소리 보내기 |
+| `audio_kbps` | `128` | 소리 품질 |
 | `clipboard` | `true` | 클립보드 동기화 |
 | `ctrl_as_command` | `false` | (맥) 상대의 Ctrl을 ⌘로 바꿔서 받기 |
 
@@ -168,6 +181,7 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 | `right_command_hangul` | `true` | (맥) 오른쪽 ⌘를 한/영 키로 |
 | `capture_system_keys` | `true` | (윈도우) Win, Alt+Tab 같은 키를 상대 PC로 보내기 |
 | `scroll_speed` | `1.0` | 스크롤 속도 |
+| `audio` | `true` | 상대 기기의 소리 듣기. `false`면 소리를 끈 채로 시작합니다 |
 | `fullscreen` | `false` | 전체 화면으로 시작 |
 
 ## 잘 안 될 때
@@ -177,6 +191,7 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 - **인증 실패** — 접속 키를 다시 확인하세요. 다섯 번 연달아 틀리면 1분 동안 접속이 막힙니다.
 - **화면이 까맣거나 멈춤** — 상대 PC가 잠겼거나 UAC 창이 떠 있을 가능성이 큽니다.
 - **어떤 창에서만 입력이 안 됨** — 관리자 권한으로 실행된 창입니다. 공유하는 PC에 설치 버전을 쓰면 해결됩니다.
+- **소리가 안 들림** — 창 제목에 "소리 끔"이 보이면 **S** 단축키로 다시 켜 주세요. 양쪽 모두 0.6.0 이상인지, 소리를 보내는 쪽이 맥이라면 macOS 13 이상인지도 확인해 보세요.
 - **맥에서 "No route to host"** — **시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크**에서 Miles Desktop을 허용하세요.
 - **원격 화면 창이 바로 닫힘** — 대시보드의 활동 기록에 이유가 남아 있습니다.
 
@@ -196,11 +211,11 @@ cargo test --workspace
 폴더 구성은 이렇습니다.
 
 - `common` — 통신 규약, 암호화, 설정 파일
-- `host` — 화면을 보내고 입력을 받는 공유 프로그램
+- `host` — 화면과 소리를 보내고 입력을 받는 공유 프로그램
 - `client` — 원격 화면 창
 - `panel` — 대시보드
 - `packaging` — 윈도우 설치 파일과 릴리스 스크립트
 
 ## 라이선스
 
-MIT 라이선스를 따릅니다. 자세한 내용은 [LICENSE](LICENSE)를 보세요.
+MIT 라이선스를 따릅니다. 자세한 내용은 [LICENSE](LICENSE)를 보세요. 함께 쓰는 오픈소스 라이브러리의 라이선스는 [THIRD-PARTY.txt](THIRD-PARTY.txt)에 있습니다.

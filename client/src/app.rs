@@ -24,6 +24,8 @@ pub struct ClientOptions {
     pub keys: KeyOptions,
     pub scroll_speed: f64,
     pub clipboard: bool,
+    /// 원격 컴퓨터의 소리를 켠 채로 시작
+    pub audio: bool,
     pub view_only: bool,
     #[allow(dead_code)]
     pub soft: bool,
@@ -178,6 +180,9 @@ impl App {
             if let Some(r) = self.rtt {
                 t.push_str(&format!(" · {r:.0}ms"));
             }
+            if self.net.as_ref().is_some_and(|n| !n.audio()) {
+                t.push_str(&format!(" · {}", crate::i18n::muted()));
+            }
             if !self.status.is_empty() {
                 t.push_str(&format!(" · {}", self.status));
             }
@@ -241,7 +246,7 @@ impl App {
         self.run_hotkey(code, el)
     }
 
-    /// 단축키 (Control+Option+Command 또는 Ctrl+Alt+Win 과 함께): F 전체 화면, M 다음 모니터, Q 종료
+    /// 단축키 (Control+Option+Command 또는 Ctrl+Alt+Win 과 함께): F 전체 화면, M 다음 모니터, S 소리, Q 종료
     fn run_hotkey(&mut self, code: KeyCode, el: &ActiveEventLoop) -> bool {
         match code {
             KeyCode::KeyF => {
@@ -251,6 +256,12 @@ impl App {
                 }
             }
             KeyCode::KeyM => self.send(ClientMsg::NextMonitor),
+            KeyCode::KeyS => {
+                if let Some(n) = &self.net {
+                    n.set_audio(!n.audio());
+                }
+                self.update_title();
+            }
             KeyCode::KeyQ => {
                 self.release_everything();
                 el.exit();
@@ -293,6 +304,7 @@ impl App {
             let code = match k.scan {
                 0x21 => Some(KeyCode::KeyF),
                 0x32 => Some(KeyCode::KeyM),
+                0x1F => Some(KeyCode::KeyS),
                 0x10 => Some(KeyCode::KeyQ),
                 _ => None,
             };
@@ -542,6 +554,7 @@ impl ApplicationHandler<NetEvent> for App {
             self.proxy.clone(),
             sink,
             self.opts.state_dir.clone(),
+            net::AudioOptions { on: self.opts.audio, stats: self.opts.stats },
         ));
     }
 

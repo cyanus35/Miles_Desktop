@@ -2,9 +2,11 @@
 //!
 //! - [`proto`]: 호스트 ↔ 클라이언트 메시지 정의와 바이너리 인코딩
 //! - [`secure`]: Noise(NNpsk0) 기반 인증 + 암호화 TCP 채널
+//! - [`audio`]: 소리 압축/해제 (Opus)
 //! - [`config`]: `key = value` 형식의 간단한 설정 파서
 //! - [`presence`]: 호스트/클라이언트를 동시에 하지 않도록 서로 알리는 표시 파일
 
+pub mod audio;
 pub mod config;
 pub mod presence;
 pub mod proto;

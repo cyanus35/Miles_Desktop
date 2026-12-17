@@ -4,17 +4,18 @@
 //! - 수신(현재 스레드): 입력 이벤트 주입, ACK/핑 처리
 //! - 송신: 메시지 큐 → 암호화 → 소켓 (여러 메시지를 한 번에 write)
 //! - 영상: 캡처 → 변환 → 인코딩 (ACK 기반 흐름 제어로 지연 누적 방지)
+//! - 소리: 캡처 → Opus (audio.rs)
 //! - 클립보드: 텍스트 동기화
 
 use std::collections::VecDeque;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use miles_common::log;
-use miles_common::proto::{encode_video, ClientMsg, HostMsg};
+use miles_common::proto::{encode_video, ClientMsg, HostMsg, HOST_AUDIO};
 use miles_common::secure::{Channel, SecureWriter};
 
 use crate::hub::{now_ms, Claim, Hub};
@@ -40,9 +41,14 @@ pub struct HostSettings {
     pub encode: EncodeSettings,
     pub downscale: Downscale,
     pub clipboard: bool,
+    /// 소리 품질(kbps). None = 소리를 보내지 않음
+    pub audio_kbps: Option<u32>,
     pub max_inflight: usize,
     pub host_name: String,
 }
+
+/// 보내기 큐에 쌓아 둘 소리 패킷 수 (20ms 단위, 0.5초)
+const MAX_AUDIO_QUEUED: usize = 25;
 
 /// 세션 스레드들이 공유하는 상태.
 pub struct Shared {
@@ -58,6 +64,10 @@ pub struct Shared {
     pub size: Mutex<(u32, u32)>,
     /// 마지막으로 기기에서 메시지를 받은 시각 (유닉스 ms). 정상 연결은 2초마다 핑이 온다
     pub last_rx: AtomicU64,
+    /// 기기가 지금 소리를 받겠다고 함 (핑에 실려 온다)
+    pub audio_on: AtomicBool,
+    /// 보내기 큐에 쌓여 있는 소리 패킷 수
+    audio_queued: AtomicUsize,
     tx: Sender<Vec<u8>>,
     control: TcpStream,
     inflight: Mutex<VecDeque<(u32, Instant)>>,
@@ -82,6 +92,8 @@ impl Shared {
             bytes: AtomicU64::new(0),
             size: Mutex::new((0, 0)),
             last_rx: AtomicU64::new(0),
+            audio_on: AtomicBool::new(false),
+            audio_queued: AtomicUsize::new(0),
             tx,
             control,
             inflight: Mutex::new(VecDeque::new()),
@@ -94,6 +106,14 @@ impl Shared {
 
     fn send(&self, msg: Vec<u8>) {
         let _ = self.tx.send(msg);
+    }
+
+    /// 소리 메시지를 보낸다. 회선이 막혀 이미 0.5초 넘게 밀려 있으면 버린다
+    pub fn send_audio(&self, msg: Vec<u8>) {
+        if self.audio_queued.load(Ordering::Relaxed) < MAX_AUDIO_QUEUED {
+            self.audio_queued.fetch_add(1, Ordering::Relaxed);
+            self.send(msg);
+        }
     }
 
     /// 기기에서 아무것도 받지 못한 시간
@@ -153,6 +173,8 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         bytes: AtomicU64::new(0),
         size: Mutex::new((0, 0)),
         last_rx: AtomicU64::new(now_ms()),
+        audio_on: AtomicBool::new(false),
+        audio_queued: AtomicUsize::new(0),
         tx: tx.clone(),
         control,
         inflight: Mutex::new(VecDeque::new()),
@@ -217,7 +239,10 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
                 // 클라이언트는 2초마다 핑을 보낸다. 응답이 없으면 연결이 끊긴 것
                 let ok = match reader.recv() {
                     Ok(raw) => match ClientMsg::decode(&raw) {
-                        Ok(ClientMsg::Ping { t }) => writer.send(&HostMsg::Pong { t }.encode()).is_ok(),
+                        Ok(ClientMsg::Ping { t, audio }) => {
+                            sh.audio_on.store(audio, Ordering::Relaxed);
+                            writer.send(&HostMsg::Pong { t }.encode()).is_ok()
+                        }
                         Ok(_) => true,
                         Err(_) => false,
                     },
@@ -246,6 +271,10 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         let settings = settings.clone();
         std::thread::Builder::new().name("video".into()).spawn(move || video_loop(sh, settings)).unwrap()
     };
+    let audio_thread = settings.audio_kbps.map(|kbps| {
+        let sh = sh.clone();
+        std::thread::Builder::new().name("audio".into()).spawn(move || crate::audio::run(sh, kbps)).unwrap()
+    });
     let (clip_tx, clip_rx) = mpsc::channel::<String>();
     let clip_thread = if settings.clipboard {
         let sh = sh.clone();
@@ -296,13 +325,19 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
                 let _ = clip_tx.send(text);
             }
             ClientMsg::NextMonitor => sh.next_monitor.store(true, Ordering::Relaxed),
-            ClientMsg::Ping { t } => sh.send(HostMsg::Pong { t }.encode()),
+            ClientMsg::Ping { t, audio } => {
+                sh.audio_on.store(audio, Ordering::Relaxed);
+                sh.send(HostMsg::Pong { t }.encode());
+            }
         }
     };
     inj.release_all();
     sh.shutdown();
     let _ = writer_thread.join();
     let _ = video_thread.join();
+    if let Some(h) = audio_thread {
+        let _ = h.join();
+    }
     if let Some((h, stop, _)) = clip_thread {
         stop.store(true, Ordering::Relaxed);
         let _ = h.join();
@@ -329,13 +364,19 @@ fn friendly_reason(e: &std::io::Error, sh: &Shared) -> String {
 }
 
 fn writer_loop(mut w: SecureWriter, rx: Receiver<Vec<u8>>, sh: Arc<Shared>) {
+    let queue = |w: &mut SecureWriter, m: &[u8]| {
+        if m.first() == Some(&HOST_AUDIO) {
+            sh.audio_queued.fetch_sub(1, Ordering::Relaxed);
+        }
+        w.queue(m).is_ok()
+    };
     loop {
         match rx.recv_timeout(Duration::from_millis(300)) {
             Ok(m) => {
-                let mut ok = w.queue(&m).is_ok();
+                let mut ok = queue(&mut w, &m);
                 while ok {
                     match rx.try_recv() {
-                        Ok(m) => ok = w.queue(&m).is_ok(),
+                        Ok(m) => ok = queue(&mut w, &m),
                         Err(_) => break,
                     }
                 }
