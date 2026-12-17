@@ -13,6 +13,8 @@ use miles_common::proto::{ClientMsg, HostMsg};
 use miles_common::secure::{self, HandshakeError, SecureWriter};
 use miles_common::{log, presence, DEFAULT_PORT};
 
+use crate::audio::Player;
+
 /// 네트워크 → UI 이벤트
 #[derive(Debug)]
 pub enum NetEvent {
@@ -46,10 +48,21 @@ pub enum VideoSink {
     Soft(crate::soft::SoftDecoder),
 }
 
+#[derive(Clone, Copy)]
+pub struct AudioOptions {
+    /// 소리를 켠 채로 시작
+    pub on: bool,
+    /// 5초마다 소리 상태를 로그로
+    pub stats: bool,
+}
+
 #[derive(Clone)]
 pub struct NetHandle {
     tx: Arc<Mutex<Option<Sender<Vec<u8>>>>>,
     quit: Arc<AtomicBool>,
+    audio: Arc<AtomicBool>,
+    /// 핑 시각의 기준
+    epoch: Instant,
 }
 
 impl NetHandle {
@@ -57,6 +70,21 @@ impl NetHandle {
         if let Some(tx) = self.tx.lock().unwrap().as_ref() {
             let _ = tx.send(msg.encode());
         }
+    }
+
+    /// 원격 소리를 듣는 중인지
+    pub fn audio(&self) -> bool {
+        self.audio.load(Ordering::Relaxed)
+    }
+
+    /// 원격 소리 켜기/끄기. 꺼 두면 호스트가 소리를 보내지 않는다
+    pub fn set_audio(&self, on: bool) {
+        self.audio.store(on, Ordering::Relaxed);
+        self.send(&self.ping());
+    }
+
+    fn ping(&self) -> ClientMsg {
+        ClientMsg::Ping { t: self.epoch.elapsed().as_micros() as u64, audio: self.audio() }
     }
 
     pub fn quit(&self) {
@@ -101,12 +129,18 @@ pub fn start(
     proxy: EventLoopProxy<NetEvent>,
     sink: VideoSink,
     state_dir: PathBuf,
+    audio: AudioOptions,
 ) -> NetHandle {
-    let handle = NetHandle { tx: Arc::new(Mutex::new(None)), quit: Arc::new(AtomicBool::new(false)) };
+    let handle = NetHandle {
+        tx: Arc::new(Mutex::new(None)),
+        quit: Arc::new(AtomicBool::new(false)),
+        audio: Arc::new(AtomicBool::new(audio.on)),
+        epoch: Instant::now(),
+    };
     let h = handle.clone();
     std::thread::Builder::new()
         .name("net".into())
-        .spawn(move || net_main(addr, key, proxy, sink, h, state_dir))
+        .spawn(move || net_main(addr, key, proxy, sink, h, state_dir, audio.stats))
         .expect("net thread");
     handle
 }
@@ -125,10 +159,12 @@ fn net_main(
     mut sink: VideoSink,
     h: NetHandle,
     state_dir: PathBuf,
+    audio_stats: bool,
 ) {
     let _ = proxy.send_event(NetEvent::Status(crate::i18n::checking_key()));
     let psk = secure::derive_psk(&key);
-    let epoch = Instant::now();
+    let mut player = Player::new();
+    let mut stats_at = Instant::now();
     let mut attempt = 0u32;
     while !h.quit.load(Ordering::Relaxed) {
         // 이 기기가 원격 제어되는 중이면 다른 기기에 연결하지 않는다 (서로 제어하면 화면이 끝없이 겹침)
@@ -176,9 +212,10 @@ fn net_main(
         let control = rdesk_secure_channel.control.try_clone().ok();
         let writer = rdesk_secure_channel.writer;
         let mut reader = rdesk_secure_channel.reader;
+        let pinger = h.clone();
         let writer_thread = std::thread::Builder::new()
             .name("writer".into())
-            .spawn(move || writer_loop(writer, wrx, epoch))
+            .spawn(move || writer_loop(writer, wrx, pinger))
             .expect("writer thread");
 
         #[cfg(soft)]
@@ -222,8 +259,21 @@ fn net_main(
                 HostMsg::CursorVisible { visible } => NetEvent::CursorVisible(visible),
                 HostMsg::Clipboard { text } => NetEvent::Clipboard(text),
                 HostMsg::Status { text } => NetEvent::HostStatus(text),
+                HostMsg::Audio { data } => {
+                    if h.audio() {
+                        player.packet(&data);
+                    } else {
+                        player.clear();
+                    }
+                    continue;
+                }
                 HostMsg::Pong { t } => {
-                    let now = epoch.elapsed().as_micros() as u64;
+                    let now = h.epoch.elapsed().as_micros() as u64;
+                    if audio_stats && stats_at.elapsed() >= Duration::from_secs(5) {
+                        stats_at = Instant::now();
+                        let (gaps, secs, target) = player.stats();
+                        log!("소리 {} 패킷 · 재생 {secs:.1}초 · 끊김 {gaps}번 · 버퍼 {target}ms", player.packets);
+                    }
                     NetEvent::Rtt(now.saturating_sub(t) as f64 / 1000.0)
                 }
             };
@@ -231,6 +281,7 @@ fn net_main(
                 break crate::i18n::window_closed();
             }
         };
+        player.clear();
         *h.tx.lock().unwrap() = None;
         drop(wtx);
         if let Some(c) = control {
@@ -246,7 +297,7 @@ fn net_main(
     }
 }
 
-fn writer_loop(mut w: SecureWriter, rx: Receiver<Vec<u8>>, epoch: Instant) {
+fn writer_loop(mut w: SecureWriter, rx: Receiver<Vec<u8>>, h: NetHandle) {
     let ping_every = Duration::from_secs(2);
     let mut last_ping = Instant::now() - ping_every;
     loop {
@@ -269,8 +320,7 @@ fn writer_loop(mut w: SecureWriter, rx: Receiver<Vec<u8>>, epoch: Instant) {
         }
         if last_ping.elapsed() >= ping_every {
             last_ping = Instant::now();
-            let t = epoch.elapsed().as_micros() as u64;
-            if w.send(&ClientMsg::Ping { t }.encode()).is_err() {
+            if w.send(&h.ping().encode()).is_err() {
                 break;
             }
         }

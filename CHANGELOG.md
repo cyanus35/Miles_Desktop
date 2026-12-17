@@ -1,5 +1,17 @@
 # 변경 내역 / Changelog
 
+## 0.6.0
+
+- 이제 소리도 함께 들립니다. 상대 기기에서 영상이나 음악을 틀면 지금 쓰고 있는 기기에서 바로 들을 수 있습니다. 윈도우와 맥 모두 되고, 맥의 소리를 보내려면 macOS 13 이상이어야 합니다.
+- 소리가 필요 없을 때는 원격 화면 창에서 Ctrl + Alt + Win + S(맥은 control + option + ⌘ + S)를 눌러 끄면 됩니다. 한 번 더 누르면 다시 들립니다.
+- 프로그램 아이콘을 새로 바꿨습니다. 작은 크기에서도 알아보기 쉽게 M 글자 하나만 담았습니다.
+- 0.5 버전과도 그대로 연결됩니다. 다만 소리를 들으려면 양쪽 기기 모두 0.6.0으로 올려 주세요.
+
+- You can now hear the other device. Play a video or some music on it and the sound comes out of the device you're using. This works on both Windows and Mac; sending sound from a Mac needs macOS 13 or later.
+- Don't want the sound? Press Ctrl + Alt + Win + S in the remote window (Control + Option + Command + S on a Mac) to mute it, and again to bring it back.
+- New app icon: just the letter M, so it's easy to spot even when it's small.
+- 0.6.0 still connects to 0.5, but you'll need 0.6.0 on both devices to hear sound.
+
 ## 0.5.2
 
 첫 공개 버전입니다.

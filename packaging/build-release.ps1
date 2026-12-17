@@ -57,6 +57,7 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($e in $exes) { Copy-Item (Join-Path $bin $e) $stage }
 Copy-Item (Join-Path $root 'install-autostart.ps1'), (Join-Path $root 'uninstall-autostart.ps1') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
+Copy-Item (Join-Path $root 'THIRD-PARTY.txt') $stage
 Copy-Item (Join-Path $root 'packaging\windows\PORTABLE.txt') (Join-Path $stage 'README.txt')
 Compress-Archive -Path $stage -DestinationPath (Join-Path $out $zipName) -CompressionLevel Optimal
 Remove-Item (Join-Path $out 'stage') -Recurse -Force

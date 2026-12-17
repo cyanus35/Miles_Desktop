@@ -33,7 +33,9 @@ pub enum ClientMsg {
     RequestKeyframe,
     Clipboard { text: String },
     NextMonitor,
-    Ping { t: u64 },
+    /// `audio` = 지금 소리를 받을 수 있음 (꺼 두었거나 소리를 모르는 예전 클라이언트면 false).
+    /// 0.6.0 에서 뒤에 덧붙인 값: 예전 호스트는 남는 바이트를 무시하고, 예전 클라이언트는 보내지 않는다.
+    Ping { t: u64, audio: bool },
 }
 
 /// 호스트 → 클라이언트
@@ -51,6 +53,9 @@ pub enum HostMsg {
     /// 상태 메시지 (빈 문자열이면 정상).
     Status { text: String },
     Pong { t: u64 },
+    /// Opus 패킷 1개 (audio.rs 참고). 빈 데이터 = 소리가 멈춤.
+    /// `Ping { audio: true }` 를 보낸 클라이언트에게만 보낸다 (예전 클라이언트는 모르는 메시지를 받으면 연결을 끊음).
+    Audio { data: Vec<u8> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +173,7 @@ impl ClientMsg {
             ClientMsg::RequestKeyframe => Enc::new(0x09, 0).done(),
             ClientMsg::Clipboard { text } => Enc::new(0x0A, text.len() + 4).str(text).done(),
             ClientMsg::NextMonitor => Enc::new(0x0B, 0).done(),
-            ClientMsg::Ping { t } => Enc::new(0x0C, 8).u64(*t).done(),
+            ClientMsg::Ping { t, audio } => Enc::new(0x0C, 9).u64(*t).bool(*audio).done(),
         }
     }
 
@@ -187,13 +192,16 @@ impl ClientMsg {
             0x09 => ClientMsg::RequestKeyframe,
             0x0A => ClientMsg::Clipboard { text: d.string()? },
             0x0B => ClientMsg::NextMonitor,
-            0x0C => ClientMsg::Ping { t: d.u64()? },
+            0x0C => ClientMsg::Ping { t: d.u64()?, audio: d.bool().unwrap_or(false) },
             _ => return Err(DecodeError("unknown client message")),
         })
     }
 }
 
 // ---------------------------------------------------------------- 호스트 메시지
+
+/// 소리 메시지 태그 (호스트가 보내기 큐에 쌓인 소리를 셀 때도 쓴다)
+pub const HOST_AUDIO: u8 = 0x89;
 
 impl HostMsg {
     pub fn encode(&self) -> Vec<u8> {
@@ -221,6 +229,7 @@ impl HostMsg {
             HostMsg::Clipboard { text } => Enc::new(0x86, text.len() + 4).str(text).done(),
             HostMsg::Status { text } => Enc::new(0x87, text.len() + 4).str(text).done(),
             HostMsg::Pong { t } => Enc::new(0x88, 8).u64(*t).done(),
+            HostMsg::Audio { data } => Enc::new(HOST_AUDIO, 4 + data.len()).bytes(data).done(),
         }
     }
 
@@ -255,6 +264,7 @@ impl HostMsg {
             0x86 => HostMsg::Clipboard { text: d.string()? },
             0x87 => HostMsg::Status { text: d.string()? },
             0x88 => HostMsg::Pong { t: d.u64()? },
+            HOST_AUDIO => HostMsg::Audio { data: d.bytes()?.to_vec() },
             _ => return Err(DecodeError("unknown host message")),
         })
     }
@@ -297,7 +307,8 @@ mod tests {
             ClientMsg::RequestKeyframe,
             ClientMsg::Clipboard { text: "안녕 hello\n".into() },
             ClientMsg::NextMonitor,
-            ClientMsg::Ping { t: u64::MAX - 3 },
+            ClientMsg::Ping { t: u64::MAX - 3, audio: true },
+            ClientMsg::Ping { t: 1, audio: false },
         ];
         for m in msgs {
             assert_eq!(ClientMsg::decode(&m.encode()).unwrap(), m);
@@ -315,10 +326,20 @@ mod tests {
             HostMsg::Clipboard { text: "x".into() },
             HostMsg::Status { text: String::new() },
             HostMsg::Pong { t: 5 },
+            HostMsg::Audio { data: vec![0xFC, 1, 2, 3] },
+            HostMsg::Audio { data: Vec::new() },
         ];
         for m in msgs {
             assert_eq!(HostMsg::decode(&m.encode()).unwrap(), m);
         }
+    }
+
+    /// 0.5.x 는 핑을 태그 + u64 로만 보낸다
+    #[test]
+    fn ping_without_audio_flag() {
+        let mut b = ClientMsg::Ping { t: 7, audio: true }.encode();
+        b.pop();
+        assert_eq!(ClientMsg::decode(&b).unwrap(), ClientMsg::Ping { t: 7, audio: false });
     }
 
     #[test]

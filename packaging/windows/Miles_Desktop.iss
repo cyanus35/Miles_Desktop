@@ -1,7 +1,7 @@
 ﻿; Miles Desktop — Windows 설치 프로그램 (Inno Setup 6)
 ;
 ; 직접 실행하지 말고 packaging\build-release.ps1 로 만든다 (버전·경로를 넘겨 줌):
-;   ISCC.exe /DAppVersion=0.5.2 /DSourceDir=..\..\target\release /DOutputDir=..\..\release packaging\windows\Miles_Desktop.iss
+;   ISCC.exe /DAppVersion=0.6.0 /DSourceDir=..\..\target\release /DOutputDir=..\..\release packaging\windows\Miles_Desktop.iss
 ;
 ; 하는 일
 ;  - C:\Program Files\Miles_Desktop 에 대시보드·공유·연결 프로그램을 설치
@@ -105,6 +105,7 @@ Source: "{#SourceDir}\Miles_Desktop_Client.exe"; DestDir: "{app}"; Flags: ignore
 Source: "..\..\install-autostart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\uninstall-autostart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; 예전 수동 설치(install-autostart.ps1)가 만든 사용자별 바로가기: 설치 프로그램이 만든 것과 겹치지 않게

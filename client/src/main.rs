@@ -9,14 +9,14 @@
 //!   Miles_Desktop_Client --soft          (macOS, soft-decode 빌드) 소프트웨어 디코딩 사용
 //!
 //! 단축키 (macOS: Control+Option+Command, Windows: Ctrl+Alt+Win 과 함께):
-//!   F  전체 화면 전환     M  다음 모니터     Q  종료
+//!   F  전체 화면 전환     M  다음 모니터     S  소리 끄기/켜기     Q  종료
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 // Windows: 콘솔 창 없이 실행 (터미널에서 실행하면 그 터미널에 로그를 출력)
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-
 mod app;
+mod audio;
 mod i18n;
 mod keymap;
 #[cfg(target_os = "macos")]
@@ -26,6 +26,8 @@ mod net;
 mod soft;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_audio;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -61,6 +63,9 @@ scroll_speed = 1.0
 # 텍스트 클립보드 동기화
 clipboard = true
 
+# 원격 컴퓨터의 소리 듣기 (false 면 소리를 끈 채로 시작)
+audio = true
+
 # 시작할 때 전체 화면
 fullscreen = false
 "#;
@@ -83,6 +88,9 @@ scroll_speed = 1.0
 
 # 텍스트 클립보드 동기화
 clipboard = true
+
+# 원격 컴퓨터의 소리 듣기 (false 면 소리를 끈 채로 시작)
+audio = true
 
 # 시작할 때 전체 화면
 fullscreen = false
@@ -173,11 +181,12 @@ fn main() {
              Miles_Desktop_Client --config PATH    다른 설정 파일 사용\n\
              Miles_Desktop_Client --soft           소프트웨어 디코딩 (macOS soft-decode 빌드에서만)\n\
              Miles_Desktop_Client --fullscreen     전체 화면으로 시작\n\
+             Miles_Desktop_Client --mute           소리를 끈 채로 시작\n\
              Miles_Desktop_Client --view-only      보기만 (키보드/마우스를 보내지 않음)\n\
              Miles_Desktop_Client --stats          5초마다 수신 fps/지연 출력\n\
              Miles_Desktop_Client --state-dir DIR  상태 폴더 (대시보드가 넘겨줌)\n\
              Miles_Desktop_Client --lang ko        창 제목의 언어 (ko zh ja en ru es de fr, 기본: 상태 폴더의 ui-lang)\n\n\
-             단축키 ({HOTKEY_MODS} +): F 전체 화면, M 다음 모니터, Q 종료",
+             단축키 ({HOTKEY_MODS} +): F 전체 화면, M 다음 모니터, S 소리 끄기/켜기, Q 종료",
             env!("CARGO_PKG_VERSION")
         );
         return;
@@ -228,6 +237,7 @@ fn main() {
         },
         scroll_speed: cfg.f64_or("scroll_speed", 1.0).clamp(0.05, 20.0),
         clipboard: cfg.bool_or("clipboard", true),
+        audio: cfg.bool_or("audio", true) && !args.iter().any(|a| a == "--mute"),
         view_only: args.iter().any(|a| a == "--view-only"),
         soft: args.iter().any(|a| a == "--soft"),
         fullscreen: args.iter().any(|a| a == "--fullscreen") || cfg.bool_or("fullscreen", false),

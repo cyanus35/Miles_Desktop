@@ -1,5 +1,6 @@
 //! OS 별 구현. 각 OS 모듈은 같은 이름으로 다음을 제공한다:
 //! - `capture`: `Monitor`, `Capturer`, `enumerate_monitors`, `virtual_desktop`
+//! - `audio`: `AudioCapture` (컴퓨터에서 나는 소리, 48kHz 스테레오)
 //! - `input`: `Injector` (윈도우 스캔코드 기준 키 입력, 마우스, 휠)
 //! - `clipboard`: `run` (텍스트 클립보드 동기화 스레드)
 //! - `sys`: 프로세스 설정, 절전 방지, 상태 폴더, 중복 실행 확인, 컴퓨터 이름, tailscale 명령

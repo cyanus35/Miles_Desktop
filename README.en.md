@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" alt="Miles Desktop">
+
 # Miles Desktop
 
 [한국어](README.md) · [Download](../../releases/latest) · [Changelog](CHANGELOG.md)
@@ -6,7 +8,7 @@ Miles Desktop is a small remote desktop app for getting from one of your own dev
 Use the PC in the other room from your laptop, or drive a Windows machine from your Mac.
 
 The same app works in both directions. You can share this device so your other devices can connect to it, or connect out to one of them.
-It only sends what you actually need: the screen, keyboard, mouse and text clipboard. Keeping it to that is what keeps it light.
+It only sends what you actually need: the screen and sound, keyboard, mouse and text clipboard. Keeping it to that is what keeps it light.
 
 - Runs on Windows 10/11 and macOS (Intel and Apple silicon), in any combination: Windows to Windows, Mac to Mac, or across.
 - Only the parts of the screen that change are sent, so an idle screen costs almost nothing.
@@ -17,6 +19,7 @@ It only sends what you actually need: the screen, keyboard, mouse and text clipb
 |---|---|---|
 | Connect to a device | ✓ | ✓ |
 | Share this device | ✓ | ✓ (macOS 12.3 or later) |
+| Send this device's sound | ✓ | ✓ (macOS 13 or later) |
 
 ## Download
 
@@ -112,6 +115,7 @@ In the remote window, hold **Ctrl + Alt + Win** on Windows or **Control + Option
 
 - **F**: full screen
 - **M**: next monitor (when the other PC has more than one)
+- **S**: mute or unmute the sound
 - **Q**: close the remote window
 
 ### Using Windows from a Mac
@@ -134,6 +138,13 @@ If you'd rather copy and paste with Command+C and Command+V, put `command_key = 
 
 While the remote window is in front, keys like Win, Alt+Tab and Alt+F4 go to the other PC. Ctrl+Alt+Del always stays on your own PC.
 
+### Sound
+
+Whatever plays on the other device also plays on the one you're using. There's nothing to turn on, as long as both devices run 0.6.0 or later.
+If you don't want it, mute it with the **S** shortcut above. To always start muted, put `audio = false` in `client.conf`.
+
+The microphone is never sent.
+
 ### Clipboard
 
 Text can be copied and pasted in both directions. Text you copy locally is passed to the other side when you click into the remote window.
@@ -155,6 +166,8 @@ The defaults work fine for most people, but you can tune things in the config fi
 | `max_fps` | `60` | Frame rate limit |
 | `bitrate_kbps` | `20000` | Picture quality. Try around `8000` on a slow connection |
 | `downscale` | `auto` | Scaling. `auto` halves the picture only on 4K or larger screens |
+| `audio` | `true` | Send this device's sound |
+| `audio_kbps` | `128` | Sound quality |
 | `clipboard` | `true` | Clipboard sync |
 | `ctrl_as_command` | `false` | (Mac) treat the other side's Ctrl as Command |
 
@@ -168,6 +181,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 | `right_command_hangul` | `true` | (Mac) right Command toggles Korean/English |
 | `capture_system_keys` | `true` | (Windows) send Win, Alt+Tab and similar keys to the other PC |
 | `scroll_speed` | `1.0` | Scroll speed |
+| `audio` | `true` | Play the other device's sound. `false` starts muted |
 | `fullscreen` | `false` | Start in full screen |
 
 ## Troubleshooting
@@ -177,6 +191,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 - **Authentication failed**: double-check the access key. After five wrong tries in a row, connections are blocked for a minute.
 - **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt.
 - **Typing doesn't work in some windows**: those windows run as administrator. Using the installer on the shared PC fixes this.
+- **No sound**: if the window title says "Muted", press the **S** shortcut. Also check that both devices run 0.6.0 or later, and that a Mac sending sound is on macOS 13 or later.
 - **"No route to host" on a Mac**: allow Miles Desktop under **System Settings → Privacy & Security → Local Network**.
 - **The remote window closes right away**: the reason shows up in the dashboard's activity list.
 
@@ -196,11 +211,11 @@ cargo test --workspace
 The folders:
 
 - `common`: protocol, encryption, config files
-- `host`: the sharing side, which sends the screen and takes input
+- `host`: the sharing side, which sends the screen and sound and takes input
 - `client`: the remote window
 - `panel`: the dashboard
 - `packaging`: Windows installer and release script
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Licenses for the open source libraries it uses are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

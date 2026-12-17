@@ -7,6 +7,7 @@
 //!   Miles_Desktop_Host --bench         캡처/인코딩 성능 측정 (Windows)
 //!   Miles_Desktop_Host --config PATH   다른 설정 파일 사용
 
+mod audio;
 #[cfg(windows)]
 mod bench;
 mod convert;
@@ -69,6 +70,12 @@ downscale = auto
 
 # 텍스트 클립보드 동기화
 clipboard = true
+
+# 이 컴퓨터에서 나는 소리를 접속한 기기에서도 들려줌 (맥은 macOS 13 이상)
+audio = true
+
+# 소리 품질 (kbps)
+audio_kbps = 128
 
 # 응답(ACK) 대기 중 허용할 최대 프레임 수. 지연이 크면 늘리고, 끊김이 많으면 줄이세요.
 max_inflight = 3
@@ -244,6 +251,7 @@ ctrl_as_command = false
                 _ => Downscale::Auto,
             },
             clipboard: cfg.bool_or("clipboard", true),
+            audio_kbps: cfg.bool_or("audio", true).then(|| cfg.u32_or("audio_kbps", 128).clamp(32, 320)),
             max_inflight: cfg.u32_or("max_inflight", 3).clamp(1, 16) as usize,
             host_name: sys::host_name(),
         };

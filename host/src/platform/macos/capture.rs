@@ -110,7 +110,7 @@ pub fn virtual_desktop(monitors: &[Monitor]) -> IRect {
 
 // ── ScreenCaptureKit 불러오기 ────────────────────────────
 
-struct Sck {
+pub(super) struct Sck {
     status_key: CFTypeRef,
     dirty_key: CFTypeRef,
 }
@@ -120,7 +120,7 @@ unsafe impl Sync for Sck {}
 
 static SCK: OnceLock<Option<Sck>> = OnceLock::new();
 
-fn sck() -> Option<&'static Sck> {
+pub(super) fn sck() -> Option<&'static Sck> {
     SCK.get_or_init(|| {
         let h = load_framework(c"/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit");
         if h.is_null() || AnyClass::get(c"SCStream").is_none() {
@@ -293,7 +293,7 @@ impl StreamOutput {
 }
 
 /// NSError → (설명, 코드)
-fn describe_error(err: *mut AnyObject) -> Option<String> {
+pub(super) fn describe_error(err: *mut AnyObject) -> Option<String> {
     let err = unsafe { err.as_ref() }?;
     autoreleasepool(|_| unsafe {
         let code: isize = msg_send![err, code];
@@ -312,7 +312,7 @@ const PERMISSION_HINT: &str = "화면 기록 권한이 필요합니다 · Mac �
      화면 및 시스템 오디오 녹음 에서 Miles Desktop 을 켠 뒤 공유를 다시 시작하세요";
 
 /// Objective-C 객체를 다른 스레드(완료 블록 → 대기 스레드)로 넘기기 위한 포장
-struct SendObj(Retained<AnyObject>);
+pub(super) struct SendObj(pub(super) Retained<AnyObject>);
 // SAFETY: SCShareableContent 는 불변 스냅샷이고, 받은 쪽 한 스레드에서만 쓴다
 unsafe impl Send for SendObj {}
 
@@ -330,7 +330,7 @@ pub(super) fn screen_access(prompt: bool) -> bool {
     false
 }
 
-fn shareable_content() -> Result<SendObj, String> {
+pub(super) fn shareable_content() -> Result<SendObj, String> {
     let cls = AnyClass::get(c"SCShareableContent").ok_or("SCShareableContent 없음")?;
     let (tx, rx) = mpsc::channel::<Result<SendObj, String>>();
     let block = RcBlock::new(move |content: *mut AnyObject, error: *mut AnyObject| {
@@ -352,7 +352,10 @@ fn shareable_content() -> Result<SendObj, String> {
 }
 
 /// 완료 블록 `^(NSError *)` 를 기다린다
-fn wait_error_block(call: impl FnOnce(&block2::Block<dyn Fn(*mut AnyObject)>), timeout: Duration) -> Result<(), String> {
+pub(super) fn wait_error_block(
+    call: impl FnOnce(&block2::Block<dyn Fn(*mut AnyObject)>),
+    timeout: Duration,
+) -> Result<(), String> {
     let (tx, rx) = mpsc::channel::<Option<String>>();
     let block = RcBlock::new(move |error: *mut AnyObject| {
         let _ = tx.send(describe_error(error));
@@ -463,7 +466,7 @@ pub struct Capturer {
 }
 
 extern "C" {
-    fn dispatch_release(object: *mut c_void);
+    pub(super) fn dispatch_release(object: *mut c_void);
 }
 
 /// 캡처 시작. `div` 가 2 이면 ScreenCaptureKit 이 GPU 에서 절반 크기로 줄여서 보낸다

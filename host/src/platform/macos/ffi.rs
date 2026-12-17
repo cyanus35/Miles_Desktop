@@ -83,6 +83,39 @@ impl CMTime {
     pub const INVALID: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
 }
 
+/// AudioStreamBasicDescription (CoreAudioTypes)
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AudioStreamBasicDescription {
+    pub sample_rate: f64,
+    pub format_id: u32,
+    pub format_flags: u32,
+    pub bytes_per_packet: u32,
+    pub frames_per_packet: u32,
+    pub bytes_per_frame: u32,
+    pub channels_per_frame: u32,
+    pub bits_per_channel: u32,
+    pub reserved: u32,
+}
+
+pub const kAudioFormatFlagIsFloat: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AudioBuffer {
+    pub channels: u32,
+    pub bytes: u32,
+    pub data: *mut c_void,
+}
+
+/// AudioBufferList: 원래 길이가 정해지지 않은 구조체라 버퍼 8개까지 받을 자리를 잡아 둔다
+#[repr(C)]
+#[derive(Debug)]
+pub struct AudioBufferList {
+    pub count: u32,
+    pub buffers: [AudioBuffer; 8],
+}
+
 /// CMSampleBufferRef 를 Objective-C 메서드 인자로 받기 위한 타입 (`^{opaqueCMSampleBuffer=}`)
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -221,6 +254,18 @@ extern "C" {
     pub fn CMSampleBufferGetSampleAttachmentsArray(sbuf: *mut c_void, create_if_necessary: u8) -> CFTypeRef;
     pub fn CMSampleBufferGetFormatDescription(sbuf: *mut c_void) -> CFTypeRef;
     pub fn CMSampleBufferGetDataBuffer(sbuf: *mut c_void) -> *mut c_void;
+    pub fn CMSampleBufferGetNumSamples(sbuf: *mut c_void) -> isize;
+    pub fn CMAudioFormatDescriptionGetStreamBasicDescription(desc: CFTypeRef) -> *const AudioStreamBasicDescription;
+    pub fn CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+        sbuf: *mut c_void,
+        size_needed_out: *mut usize,
+        list_out: *mut AudioBufferList,
+        list_size: usize,
+        structure_allocator: CFTypeRef,
+        block_allocator: CFTypeRef,
+        flags: u32,
+        block_buffer_out: *mut *mut c_void,
+    ) -> OSStatus;
     pub fn CMSampleBufferIsValid(sbuf: *mut c_void) -> u8;
     pub fn CMBlockBufferGetDataLength(bb: *mut c_void) -> usize;
     pub fn CMBlockBufferCopyDataBytes(bb: *mut c_void, offset: usize, len: usize, dest: *mut c_void) -> OSStatus;

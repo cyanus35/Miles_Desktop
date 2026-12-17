@@ -154,6 +154,11 @@ pub fn monitor(index: u8, count: u8) -> String {
     )
 }
 
+/// 원격 소리를 꺼 둔 상태 (단축키 S)
+pub fn muted() -> String {
+    tr(["소리 끔", "已静音", "ミュート中", "Muted", "Звук выключен", "Silenciado", "Stumm", "Son coupé"], &[])
+}
+
 pub fn render_failed() -> String {
     tr(
         [
