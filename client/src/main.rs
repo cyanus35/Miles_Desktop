@@ -33,7 +33,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use miles_common::config::Config;
-use winit::event_loop::EventLoop;
+use winit::event_loop::{DeviceEvents, EventLoop};
 
 use crate::app::{App, ClientOptions};
 use crate::keymap::{CommandAs, KeyOptions};
@@ -266,6 +266,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // winit 은 창이 활성인 동안 키보드·마우스의 '원시 입력'도 받도록 등록한다. 쓰지 않는 데다,
+    // Windows 는 그런 창이 활성이면 키보드 훅(win.rs)을 부르지 않아서 키가 원격으로 가지 않는다
+    event_loop.listen_device_events(DeviceEvents::Never);
     let mut app = App::new(opts, event_loop.create_proxy());
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("오류: {e}");

@@ -611,9 +611,9 @@ impl ApplicationHandler<NetEvent> for App {
                 if is_synthetic {
                     return;
                 }
-                // Windows: 키보드 훅이 가로채는 중이면 훅 경로(on_raw_key)로만 처리
+                // Windows: 훅이 가로챈 키는 on_raw_key 로 가고 창에는 오지 않는다. 훅이 일부러 지나가게 둔 키만 넘어간다
                 #[cfg(windows)]
-                if crate::win::capturing() {
+                if crate::win::let_through(event.physical_key) {
                     return;
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {

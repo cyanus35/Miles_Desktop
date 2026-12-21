@@ -27,7 +27,7 @@ use crate::platform::capture::{self, Capturer};
 use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
-use crate::types::{CaptureError, Dirty, IRect, Mapping};
+use crate::types::{really_extended, CaptureError, Dirty, IRect, Mapping};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Downscale {
@@ -341,7 +341,9 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
             }
             ClientMsg::MouseButton { button, down } => inj.mouse_button(button, down),
             ClientMsg::Wheel { dx, dy } => inj.wheel(dx, dy),
-            ClientMsg::Key { scancode, extended, down } => inj.key(scancode, extended, down),
+            ClientMsg::Key { scancode, extended, down } => {
+                inj.key(scancode, really_extended(scancode, extended), down)
+            }
             ClientMsg::VirtualKey { vk, down } => inj.virtual_key(vk, down),
             ClientMsg::ReleaseAll => inj.release_all(),
             ClientMsg::CapsLock { on } => inj.caps_lock(on),

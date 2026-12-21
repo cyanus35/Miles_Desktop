@@ -45,6 +45,10 @@ pub const VK_HANGUL: u16 = 0x15;
 pub const VK_HANJA: u16 = 0x19;
 #[cfg(any(windows, test))]
 const VK_PAUSE: u16 = 0x13;
+#[cfg(any(windows, test))]
+const VK_NUMLOCK: u16 = 0x90;
+#[cfg(any(windows, test))]
+const VK_RSHIFT: u16 = 0xA1;
 
 /// Windows 저수준 훅의 키 → 보낼 값.
 #[cfg(any(windows, test))]
@@ -56,6 +60,9 @@ pub fn map_raw(vk: u16, scan: u16, extended: bool) -> Mapped {
         0x5C => Mapped::LazyWin(0x5C),
         // Pause 는 스캔코드가 특이해서(E1 1D 45) 가상 키로 보낸다
         VK_PAUSE => Mapped::Vk(VK_PAUSE),
+        // 훅은 이 둘을 확장 키라고 알려 주지만 스캔코드로는 확장 키가 아니다. 그대로 보내면 원격에서 무시된다
+        VK_RSHIFT => Mapped::Scan(0x36, false),
+        VK_NUMLOCK => Mapped::Scan(0x45, false),
         _ if scan == 0 => Mapped::Vk(vk),
         _ => Mapped::Scan(scan, extended),
     }
@@ -161,7 +168,7 @@ pub fn scancode(code: KeyCode) -> Option<(u16, bool)> {
         F8 => n(0x42),
         F9 => n(0x43),
         F10 => n(0x44),
-        NumLock => e(0x45),
+        NumLock => n(0x45),
         ScrollLock => n(0x46),
         Numpad7 => n(0x47),
         Numpad8 => n(0x48),
@@ -256,6 +263,10 @@ mod tests {
         assert_eq!(map_raw(0x15, 0x38, true), Mapped::Vk(VK_HANGUL)); // 오른쪽 Alt 를 한/영으로 쓰는 자판
         assert_eq!(map_raw(0x5B, 0x5B, true), Mapped::LazyWin(0x5B));
         assert_eq!(map_raw(0x13, 0x45, false), Mapped::Vk(0x13)); // Pause
+        // 훅이 확장 키라고 알려 주는 오른쪽 Shift 와 Num Lock
+        assert_eq!(map_raw(0xA1, 0x36, true), Mapped::Scan(0x36, false));
+        assert_eq!(map_raw(0x90, 0x45, true), Mapped::Scan(0x45, false));
+        assert_eq!(map_key(KeyCode::NumLock, &OPTS), Mapped::Scan(0x45, false));
         assert_eq!(map_raw(0xAD, 0, false), Mapped::Vk(0xAD)); // 스캔코드 없는 미디어 키
     }
 
