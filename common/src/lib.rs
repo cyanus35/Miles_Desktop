@@ -3,12 +3,16 @@
 //! - [`proto`]: 호스트 ↔ 클라이언트 메시지 정의와 바이너리 인코딩
 //! - [`secure`]: Noise(NNpsk0) 기반 인증 + 암호화 TCP 채널
 //! - [`audio`]: 소리 압축/해제 (Opus)
+//! - [`clip`]: 글 클립보드 동기화
 //! - [`config`]: `key = value` 형식의 간단한 설정 파서
 //! - [`presence`]: 호스트/클라이언트를 동시에 하지 않도록 서로 알리는 표시 파일
+//! - [`proc`]: 다른 프로그램을 시간 제한을 두고 실행
 
 pub mod audio;
+pub mod clip;
 pub mod config;
 pub mod presence;
+pub mod proc;
 pub mod proto;
 pub mod secure;
 #[cfg(windows)]
@@ -32,10 +36,22 @@ pub fn uptime_secs() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+/// 호스트가 만들어 넣는 키보드·마우스 입력의 표식 (Windows dwExtraInfo).
+/// 클라이언트는 이 표식이 있는 키를 원격으로 보내지 않는다 (화상 키보드나 키 바꾸기 프로그램이 넣은 키는 보낸다)
+pub const INPUT_MARK: usize = 0x4D69_6C65;
+
+/// 로그 한 줄 쓰기 ([`log!`] 이 부른다).
+/// 한 줄을 한 번에 쓰고, 쓸 수 없어도(디스크가 가득 찼거나 콘솔이 닫힘) 프로그램은 계속 돌아야 하므로 실패는 무시한다.
+pub fn log_line(text: std::fmt::Arguments) {
+    use std::io::Write;
+    let line = format!("[{:>9.3}] {text}\n", uptime_secs());
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
 /// 경과 시간이 붙은 간단한 로그 (외부 크레이트 없이).
 #[macro_export]
 macro_rules! log {
-    ($($arg:tt)*) => {{
-        eprintln!("[{:>9.3}] {}", $crate::uptime_secs(), format!($($arg)*));
-    }};
+    ($($arg:tt)*) => {
+        $crate::log_line(format_args!($($arg)*))
+    };
 }

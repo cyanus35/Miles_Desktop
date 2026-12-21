@@ -10,6 +10,25 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+/// 글 파일 읽기. 메모장이 다른 형식(BOM, UTF-16, ANSI)으로 저장했어도 읽는다.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    Ok(decode_text(&std::fs::read(path)?))
+}
+
+fn decode_text(b: &[u8]) -> String {
+    let utf16 = |b: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = b.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match b {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        // UTF-8 이 아니면(ANSI) 한글 주석은 깨지지만 설정 이름과 값은 영문·숫자라 그대로 읽힌다
+        _ => String::from_utf8_lossy(b).into_owned(),
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Config {
     map: HashMap<String, String>,
@@ -41,10 +60,7 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> std::io::Result<Self> {
-        let text = std::fs::read_to_string(path)?;
-        // UTF-8 BOM 제거 (메모장으로 저장한 경우)
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        Ok(Self::parse(text))
+        Ok(Self::parse(&read_text(path)?))
     }
 
     pub fn str(&self, key: &str) -> Option<&str> {
@@ -75,6 +91,21 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_other_encodings() {
+        let text = "# 설정\nkey = \"AB12\"\nmax_fps = 30\n";
+        let ok = |b: &[u8]| {
+            let c = Config::parse(&decode_text(b));
+            assert_eq!((c.str("key"), c.u32_or("max_fps", 0)), (Some("AB12"), 30));
+        };
+        ok(text.as_bytes());
+        ok(&[&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat());
+        ok(&[vec![0xFF, 0xFE], text.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat());
+        ok(&[vec![0xFE, 0xFF], text.encode_utf16().flat_map(u16::to_be_bytes).collect()].concat());
+        // "# 설정" 을 CP949 로 저장한 경우
+        ok(&[b"# \xBC\xB3\xC1\xA4\n".as_slice(), b"key = \"AB12\"\nmax_fps = 30\n"].concat());
+    }
 
     #[test]
     fn parses_values() {

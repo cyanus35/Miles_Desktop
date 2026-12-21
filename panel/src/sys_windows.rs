@@ -4,15 +4,14 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use miles_common::clip::Clipboard;
+use miles_common::winclip::WinClipboard;
 use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, Window, WindowBuilder};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -104,22 +103,7 @@ pub fn style_window(window: &Window, light: bool) {
 }
 
 pub fn copy_text(window: &Window, text: &str) {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
-        if OpenClipboard(Some(HWND(window.hwnd() as *mut _))).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
-            let p = GlobalLock(hg) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
-                let _ = GlobalUnlock(hg);
-                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hg.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
+    WinClipboard(HWND(window.hwnd() as *mut _)).write(text);
 }
 
 pub fn open_text_file(p: &Path) {

@@ -115,20 +115,22 @@ pub fn connect_failed(e: &dyn Display) -> String {
     )
 }
 
-pub fn connection_lost(e: &dyn Display) -> String {
-    tr(
-        [
-            "연결 끊김: {0}",
-            "连接已断开：{0}",
-            "接続切断: {0}",
-            "Disconnected: {0}",
-            "Соединение потеряно: {0}",
-            "Desconectado: {0}",
-            "Verbindung getrennt: {0}",
-            "Déconnecté : {0}",
-        ],
-        &[e],
-    )
+pub fn connection_lost(e: &std::io::Error) -> String {
+    let row = [
+        "연결 끊김: {0}",
+        "连接已断开：{0}",
+        "接続切断: {0}",
+        "Disconnected: {0}",
+        "Соединение потеряно: {0}",
+        "Desconectado: {0}",
+        "Verbindung getrennt: {0}",
+        "Déconnecté : {0}",
+    ];
+    // 상대가 연결을 닫았을 뿐이면 덧붙일 설명이 없다 (영어로 된 내부 문구가 창 제목에 보이지 않게)
+    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+        return tr(row, &[]).trim_end_matches([' ', ':', '：', '{', '0', '}']).to_string();
+    }
+    tr(row, &[e])
 }
 
 pub fn window_closed() -> String {
@@ -393,6 +395,8 @@ mod tests {
         }
         let wait = "다른 기기(laptop)가 사용 중입니다 · 사용이 끝나면 자동으로 연결됩니다";
         assert_eq!(host_status(wait), wait);
+        assert_eq!(connection_lost(&std::io::Error::other("y")), "연결 끊김: y");
+        assert_eq!(connection_lost(&std::io::ErrorKind::UnexpectedEof.into()), "연결 끊김");
     }
 
     #[test]

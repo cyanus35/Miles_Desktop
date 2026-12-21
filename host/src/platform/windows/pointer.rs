@@ -26,6 +26,10 @@ pub fn to_rgba(s: &PointerShape) -> Option<CursorImage> {
         return None;
     }
     let pitch = s.pitch as usize;
+    // 한 줄에 필요한 바이트보다 짧으면 잘못된 정보다
+    if pitch < if s.kind == TYPE_MONOCHROME { w.div_ceil(8) } else { w * 4 } {
+        return None;
+    }
     let mut px = vec![Px::Clear; w * h];
     match s.kind {
         TYPE_MONOCHROME => {
@@ -117,5 +121,24 @@ mod tests {
         assert_eq!(at(3, 0), &[255, 255, 255, 255]);
         assert_eq!(at(2, 0), &[0, 0, 0, 255]);
         assert_eq!(at(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn wrong_sizes_are_refused() {
+        let shape = |kind, width, height, pitch, len| PointerShape {
+            kind,
+            width,
+            height,
+            pitch,
+            hot_x: 0,
+            hot_y: 0,
+            data: vec![0; len],
+        };
+        assert!(to_rgba(&shape(TYPE_COLOR, 32, 32, 128, 128 * 32)).is_some());
+        assert!(to_rgba(&shape(TYPE_COLOR, 32, 32, 64, 128 * 32)).is_none()); // 줄 길이가 폭보다 짧다
+        assert!(to_rgba(&shape(TYPE_COLOR, 32, 32, 128, 100)).is_none()); // 내용이 모자란다
+        assert!(to_rgba(&shape(TYPE_MONOCHROME, 32, 64, 4, 4 * 64)).is_some());
+        assert!(to_rgba(&shape(TYPE_MONOCHROME, 33, 64, 4, 4 * 64)).is_none());
+        assert!(to_rgba(&shape(TYPE_COLOR, 0, 32, 128, 128)).is_none());
     }
 }

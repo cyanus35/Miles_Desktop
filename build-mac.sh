@@ -118,9 +118,10 @@ if [ "$MODE" = "install" ]; then
     if [ -f "$AGENT" ]; then
         launchctl bootout "$AGENT_TARGET" 2>/dev/null || true
     fi
-    pkill -x Miles_Desktop_Host 2>/dev/null || true
+    # (이름이 16자를 넘는 프로그램은 pkill -x 로 찾지 못할 수 있어서 실행 경로로 찾는다)
+    pkill -f "Contents/MacOS/Miles_Desktop_Host" 2>/dev/null || true
     # 실행 중인 이전 버전을 닫는다 (예전 이름 RemoteDesk 포함)
-    pkill -x Miles_Desktop_Client 2>/dev/null || true
+    pkill -f "Contents/MacOS/Miles_Desktop_Client" 2>/dev/null || true
     pkill -x Miles_Desktop 2>/dev/null || true
     pkill -x rd-client 2>/dev/null || true
     pkill -x RemoteDesk 2>/dev/null || true

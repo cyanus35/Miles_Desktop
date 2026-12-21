@@ -9,6 +9,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use tao::window::{Window, WindowBuilder};
 
@@ -52,14 +53,19 @@ pub fn tailscale_command() -> Option<Command> {
     None
 }
 
+/// 이 Mac 의 이름. 화면을 갱신할 때마다 부르므로 한 번만 알아낸다
 pub fn computer_name() -> String {
-    Command::new("scutil")
-        .args(["--get", "LocalHostName"])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        Command::new("scutil")
+            .args(["--get", "LocalHostName"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    })
+    .clone()
 }
 
 pub fn window_builder(b: WindowBuilder) -> WindowBuilder {

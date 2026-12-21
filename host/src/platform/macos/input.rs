@@ -19,7 +19,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use miles_common::proto::button;
 
 use super::ffi::*;
-use crate::types::Mapping;
+use crate::types::{pointer_moved_away, Mapping};
 
 /// Ctrl 과 Command 맞바꾸기 (호스트 설정 ctrl_as_command)
 static CTRL_AS_COMMAND: AtomicBool = AtomicBool::new(false);
@@ -45,6 +45,7 @@ const HID_EVENT_TAP: u32 = 0;
 const HID_SYSTEM_STATE: i32 = 1;
 const MOUSE_EVENT_CLICK_STATE: u32 = 1;
 const MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
+const KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const SCROLL_UNIT_PIXEL: u32 = 0;
 
 // CGEventFlags
@@ -276,6 +277,8 @@ pub struct Injector {
     vks: HashSet<u16>,
     buttons: [bool; 5],
     pos: CGPoint,
+    /// 기기가 포인터를 옮긴 적이 있음
+    placed: bool,
     last_click: Option<(u8, Instant, CGPoint, i64)>,
     clicks: [i64; 5],
     wheel_rem: (i32, i32),
@@ -285,16 +288,7 @@ impl Default for Injector {
     fn default() -> Self {
         let source = unsafe { CGEventSourceCreate(HID_SYSTEM_STATE) };
         // 시작 위치: 현재 커서 위치
-        let pos = unsafe {
-            let e = CGEventCreate(null_mut());
-            if e.is_null() {
-                CGPoint::default()
-            } else {
-                let p = CGEventGetLocation(e);
-                CFRelease(e as CFTypeRef);
-                p
-            }
-        };
+        let pos = cursor_location().unwrap_or_default();
         Injector {
             source: Source(source),
             keys: HashSet::new(),
@@ -304,10 +298,24 @@ impl Default for Injector {
             vks: HashSet::new(),
             buttons: [false; 5],
             pos,
+            placed: false,
             last_click: None,
             clicks: [1; 5],
             wheel_rem: (0, 0),
         }
+    }
+}
+
+/// 지금 포인터가 있는 자리
+fn cursor_location() -> Option<CGPoint> {
+    unsafe {
+        let e = CGEventCreate(null_mut());
+        if e.is_null() {
+            return None;
+        }
+        let p = CGEventGetLocation(e);
+        CFRelease(e as CFTypeRef);
+        Some(p)
     }
 }
 
@@ -344,10 +352,9 @@ impl Injector {
 
     fn post_key(&mut self, vk: u16, down: bool) {
         if modifier_bits(vk).is_some() {
-            if down {
-                self.mods.insert(vk);
-            } else {
-                self.mods.remove(&vk);
+            let changed = if down { self.mods.insert(vk) } else { self.mods.remove(&vk) };
+            if !changed {
+                return; // 누르고 있는 동안 되풀이된 입력
             }
             let e = unsafe { CGEventCreateKeyboardEvent(self.source.0, vk, down) };
             if !e.is_null() {
@@ -374,9 +381,17 @@ impl Injector {
             }
             return;
         }
+        self.post_plain_key(vk, down, false);
+    }
+
+    /// 수정 키가 아닌 보통 키. `repeat` = 누르고 있어서 되풀이된 입력
+    fn post_plain_key(&self, vk: u16, down: bool, repeat: bool) {
         let e = unsafe { CGEventCreateKeyboardEvent(self.source.0, vk, down) };
         if !e.is_null() {
-            unsafe { CGEventSetFlags(e, self.flags() | extra_flags(vk)) };
+            unsafe {
+                CGEventSetFlags(e, self.flags() | extra_flags(vk));
+                CGEventSetIntegerValueField(e, KEYBOARD_EVENT_AUTOREPEAT, repeat as i64);
+            }
         }
         post(e);
     }
@@ -428,11 +443,15 @@ impl Injector {
     pub fn key(&mut self, scancode: u16, extended: bool, down: bool) {
         match map_scancode(scancode, extended) {
             Some(Target::Key(vk)) => {
-                if vk != VK_CAPS && modifier_bits(vk).is_none() {
-                    if down {
-                        self.keys.insert(vk);
-                    } else if !self.keys.remove(&vk) {
-                        return; // 누른 적 없는 키를 떼는 것은 무시
+                if modifier_bits(vk).is_none() {
+                    let changed = if down { self.keys.insert(vk) } else { self.keys.remove(&vk) };
+                    if !changed {
+                        // 누른 적 없는 키를 떼는 것은 무시하고, 계속 누르고 있는 키는 되풀이로 표시한다
+                        // (Caps Lock 은 되풀이될 때마다 바뀌면 안 되므로 한 번만)
+                        if down && vk != VK_CAPS {
+                            self.post_plain_key(vk, true, true);
+                        }
+                        return;
                     }
                 }
                 self.post_key(vk, down);
@@ -476,10 +495,22 @@ impl Injector {
             x: pts.origin.x + (px - map.monitor.left) as f64 * pts.size.width / mw,
             y: pts.origin.y + (py - map.monitor.top) as f64 * pts.size.height / mh,
         };
-        if p == self.pos {
+        if p == self.pos && !self.left_position() {
             return;
         }
         self.pos = p;
+        self.placed = true;
+        self.post_move();
+    }
+
+    /// 그 뒤로 다른 누군가(이 Mac 앞의 사람)가 포인터를 움직였는지
+    fn left_position(&self) -> bool {
+        let px = |p: CGPoint| (p.x.round() as i32, p.y.round() as i32);
+        self.placed && cursor_location().is_some_and(|now| pointer_moved_away(px(self.pos), px(now)))
+    }
+
+    /// 포인터를 `pos` 로 옮긴다
+    fn post_move(&self) {
         let (kind, btn) = if self.buttons[button::LEFT as usize] {
             (LEFT_DRAGGED, 0)
         } else if self.buttons[button::RIGHT as usize] {
@@ -489,7 +520,7 @@ impl Injector {
         } else {
             (MOUSE_MOVED, 0)
         };
-        let e = unsafe { CGEventCreateMouseEvent(self.source.0, kind, p, btn) };
+        let e = unsafe { CGEventCreateMouseEvent(self.source.0, kind, self.pos, btn) };
         if !e.is_null() {
             unsafe { CGEventSetFlags(e, self.flags()) };
         }
@@ -552,6 +583,10 @@ impl Injector {
         self.wheel_rem = (rx % 120, ry % 120);
         if px == 0 && py == 0 {
             return;
+        }
+        // 휠은 포인터가 있는 자리의 창으로 간다 (버튼 이벤트는 자리를 함께 싣는다)
+        if self.left_position() {
+            self.post_move();
         }
         // 세로: 둘 다 양수 = 위로. 가로: Windows 양수 = 오른쪽, macOS 양수 = 왼쪽
         let e = unsafe { CGEventCreateScrollWheelEvent2(self.source.0, SCROLL_UNIT_PIXEL, 2, py, -px, 0) };

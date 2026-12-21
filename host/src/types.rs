@@ -72,6 +72,18 @@ impl Mapping {
     }
 }
 
+/// 확장 키로 넣어도 되는지. 오른쪽 Shift(0x36)와 Num Lock(0x45)은 확장 키로 넣으면 시스템이 무시하는데,
+/// 0.6.0 까지의 클라이언트는 이 둘을 확장 키로 보내기도 한다
+pub fn really_extended(scancode: u16, extended: bool) -> bool {
+    extended && !matches!(scancode, 0x36 | 0x45)
+}
+
+/// 포인터가 마지막으로 옮겨 놓은 자리를 벗어났는지 (그 기기 앞의 사람이나 다른 프로그램이 움직임).
+/// 좌표를 바꾸면서 생기는 한 픽셀 차이는 넘어간다
+pub fn pointer_moved_away(put: (i32, i32), now: (i32, i32)) -> bool {
+    (put.0 - now.0).abs() > 1 || (put.1 - now.1).abs() > 1
+}
+
 /// 마우스 커서 모양 (RGBA, 가로 우선).
 pub struct CursorImage {
     pub width: u32,
@@ -142,6 +154,20 @@ mod tests {
         let m = Mapping { scale: 2, monitor: mon, virt: mon };
         assert_eq!(m.to_desktop(0, 0), (-1919, 1));
         assert_eq!(m.to_desktop(959, 539), (-1, 1079));
+    }
+
+    #[test]
+    fn right_shift_and_num_lock_are_not_extended() {
+        assert!(!really_extended(0x36, true) && !really_extended(0x45, true));
+        assert!(really_extended(0x1D, true) && !really_extended(0x1D, false)); // 오른쪽 / 왼쪽 Ctrl
+    }
+
+    #[test]
+    fn pointer_position_check() {
+        assert!(!pointer_moved_away((100, 200), (100, 200)));
+        assert!(!pointer_moved_away((100, 200), (101, 199)));
+        assert!(pointer_moved_away((100, 200), (102, 200)));
+        assert!(pointer_moved_away((-1919, 5), (-1919, 0)));
     }
 
     #[test]

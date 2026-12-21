@@ -11,6 +11,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, CustomCursor, Fullscreen, Window, WindowId};
 
+use miles_common::clip::ClipSync;
 use miles_common::log;
 use miles_common::proto::{button, ClientMsg};
 
@@ -87,17 +88,17 @@ pub struct App {
     #[allow(dead_code)]
     raw_swallowed: HashSet<(u16, bool)>,
     scroll_acc: (f64, f64),
-    last_mouse: Option<(u16, u16)>,
+    /// 창 안에 있는 포인터의 자리 (창 좌표)
+    pointer: Option<PhysicalPosition<f64>>,
+    /// 호스트에 알려 준 자리 (원격 화면 좌표). 다시 연결되거나 모니터가 바뀌면 다시 알린다
+    sent_pos: Option<(u16, u16)>,
 
     // 커서
     cursors: HashMap<u32, CustomCursor>,
     host_cursor_visible: bool,
 
     // 클립보드 / Caps Lock (macOS, Windows)
-    #[allow(dead_code)]
-    clip_change: isize,
-    #[allow(dead_code)]
-    clip_last_text: Option<String>,
+    clip: ClipSync,
     #[allow(dead_code)]
     caps: Option<bool>,
     next_poll: Instant,
@@ -135,11 +136,11 @@ impl App {
             raw_held: HashSet::new(),
             raw_swallowed: HashSet::new(),
             scroll_acc: (0.0, 0.0),
-            last_mouse: None,
+            pointer: None,
+            sent_pos: None,
             cursors: HashMap::new(),
             host_cursor_visible: true,
-            clip_change: -1,
-            clip_last_text: None,
+            clip: ClipSync::default(),
             caps: None,
             next_poll: Instant::now(),
             #[cfg(target_os = "macos")]
@@ -221,13 +222,43 @@ impl App {
         Some((x as u16, y as u16))
     }
 
-    fn release_everything(&mut self) {
+    /// 포인터가 있는 자리를 호스트에 알린다. 이미 알려 준 자리면 보내지 않는다
+    fn send_pointer(&mut self) {
+        if self.opts.view_only || !self.connected {
+            return;
+        }
+        let Some(p) = self.pointer.and_then(|p| self.to_frame(p)) else { return };
+        if self.sent_pos != Some(p) {
+            self.sent_pos = Some(p);
+            self.send(ClientMsg::MouseMove { x: p.0, y: p.1 });
+        }
+    }
+
+    /// 눌린 키 기록을 지운다
+    fn forget_keys(&mut self) {
         self.pending_win = None;
         self.win_down = None;
         self.swallowed.clear();
         self.raw_held.clear();
         self.raw_swallowed.clear();
+    }
+
+    fn release_everything(&mut self) {
+        self.forget_keys();
         self.send_input(ClientMsg::ReleaseAll);
+    }
+
+    /// 연결이 끊겼다: 다음 연결이 이전 연결의 키·포인터 상태를 이어받지 않게 하고, 숨겨 둔 포인터를 다시 보인다
+    fn lost_connection(&mut self) {
+        self.connected = false;
+        self.rtt = None;
+        self.forget_keys();
+        self.update_key_capture();
+        self.host_cursor_visible = true;
+        if let Some(w) = &self.window {
+            w.set_cursor(CursorIcon::Default);
+            w.set_cursor_visible(true);
+        }
     }
 
     /// 보류 중인 Windows 키를 실제로 누른다 (다른 키와 조합될 때).
@@ -291,7 +322,8 @@ impl App {
     /// Windows 키보드 훅으로 받은 키
     #[cfg(windows)]
     fn on_raw_key(&mut self, k: crate::win::RawKey, el: &ActiveEventLoop) {
-        let id = (k.scan, k.extended);
+        // 프로그램이 넣은 키는 스캔코드가 없을 수 있다: 서로 다른 키가 같은 키로 보이지 않게 가상 키로 구별한다
+        let id = (if k.scan == 0 { 0x100 | k.vk } else { k.scan }, k.extended);
         let repeat = k.down && !self.raw_held.insert(id);
         if !k.down {
             self.raw_held.remove(&id);
@@ -375,44 +407,23 @@ impl App {
         }
     }
 
+    /// 호스트에서 받은 글을 이 컴퓨터의 클립보드에 넣고, 창이 활성이면 여기서 복사한 글을 호스트로 보낸다
     #[cfg(any(target_os = "macos", windows))]
-    fn poll_clipboard(&mut self) {
-        if !self.opts.clipboard || !self.connected || !self.focused {
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        let cc = crate::mac::sys::pasteboard_change_count();
-        #[cfg(windows)]
-        let cc = crate::win::clipboard_seq();
-        if cc == self.clip_change {
-            return;
-        }
-        self.clip_change = cc;
-        #[cfg(target_os = "macos")]
-        let text = crate::mac::sys::pasteboard_text();
-        #[cfg(windows)]
-        let text = crate::win::clipboard_text(self.hwnd());
-        if let Some(text) = text {
-            if !text.is_empty() && text.len() <= miles_common::proto::MAX_CLIPBOARD_BYTES && self.clip_last_text.as_deref() != Some(&text) {
-                self.send(ClientMsg::Clipboard { text: text.clone() });
-                self.clip_last_text = Some(text);
-            }
-        }
-    }
-
-    fn on_clipboard_from_host(&mut self, text: String) {
+    fn sync_clipboard(&mut self) {
         if !self.opts.clipboard {
             return;
         }
         #[cfg(target_os = "macos")]
-        {
-            self.clip_change = crate::mac::sys::set_pasteboard_text(&text);
-        }
+        let mut c = crate::mac::sys::Pasteboard;
         #[cfg(windows)]
-        {
-            self.clip_change = crate::win::set_clipboard_text(self.hwnd(), &text);
+        let mut c = crate::win::clipboard(self.hwnd());
+        let now = Instant::now();
+        self.clip.apply(&mut c, now);
+        if self.connected && self.focused {
+            if let Some(text) = self.clip.poll(&mut c, now) {
+                self.send(ClientMsg::Clipboard { text });
+            }
         }
-        self.clip_last_text = Some(text);
     }
 
     #[cfg(windows)]
@@ -590,7 +601,7 @@ impl ApplicationHandler<NetEvent> for App {
                     {
                         self.caps = None;
                         self.sync_caps_lock();
-                        self.poll_clipboard();
+                        self.sync_clipboard();
                     }
                 }
             }
@@ -600,9 +611,9 @@ impl ApplicationHandler<NetEvent> for App {
                 if is_synthetic {
                     return;
                 }
-                // Windows: 키보드 훅이 가로채는 중이면 훅 경로(on_raw_key)로만 처리
+                // Windows: 훅이 가로챈 키는 on_raw_key 로 가고 창에는 오지 않는다. 훅이 일부러 지나가게 둔 키만 넘어간다
                 #[cfg(windows)]
-                if crate::win::capturing() {
+                if crate::win::let_through(event.physical_key) {
                     return;
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
@@ -610,13 +621,10 @@ impl ApplicationHandler<NetEvent> for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if let Some(p) = self.to_frame(position) {
-                    if self.last_mouse != Some(p) {
-                        self.last_mouse = Some(p);
-                        self.send_input(ClientMsg::MouseMove { x: p.0, y: p.1 });
-                    }
-                }
+                self.pointer = Some(position);
+                self.send_pointer();
             }
+            WindowEvent::CursorLeft { .. } => self.pointer = None,
             WindowEvent::MouseInput { state, button: b, .. } => {
                 let id = match b {
                     MouseButton::Left => button::LEFT,
@@ -629,6 +637,8 @@ impl ApplicationHandler<NetEvent> for App {
                 if state == ElementState::Pressed {
                     self.flush_pending_win();
                 }
+                // 창 크기나 원격 화면 크기가 바뀌면 포인터가 그대로여도 원격에서의 자리는 달라진다
+                self.send_pointer();
                 self.send_input(ClientMsg::MouseButton { button: id, down: state == ElementState::Pressed });
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -649,6 +659,7 @@ impl ApplicationHandler<NetEvent> for App {
                 if ix != 0 || iy != 0 {
                     self.scroll_acc.0 -= ix as f64;
                     self.scroll_acc.1 -= iy as f64;
+                    self.send_pointer();
                     // winit: +x = 내용이 오른쪽으로(왼쪽 스크롤) / Windows HWHEEL: +는 오른쪽 스크롤
                     self.send_input(ClientMsg::Wheel { dx: -ix, dy: iy });
                 }
@@ -674,31 +685,28 @@ impl ApplicationHandler<NetEvent> for App {
                 self.log_state(format!("원격 화면 {width}x{height} (모니터 {}/{monitor_count})", monitor + 1));
                 if first {
                     // 연결 직후 클립보드/Caps Lock 상태를 한 번 맞춤
-                    self.clip_change = -1;
                     self.caps = None;
                     #[cfg(any(target_os = "macos", windows))]
                     if self.focused {
                         self.sync_caps_lock();
-                        self.poll_clipboard();
+                        self.sync_clipboard();
                     }
                 }
+                self.sent_pos = None;
+                self.send_pointer();
             }
             NetEvent::Fatal(e) => {
-                self.connected = false;
-                self.update_key_capture();
+                self.lost_connection();
                 if self.opts.exit_on_fatal {
                     eprintln!("FATAL: {e}");
-                    self.release_everything();
                     std::process::exit(2);
                 }
                 self.status = e;
             }
             NetEvent::Disconnected(reason) => {
-                self.connected = false;
+                self.lost_connection();
                 self.log_state(format!("연결 끊김: {reason}"));
                 self.status = reason;
-                self.rtt = None;
-                self.update_key_capture();
             }
             NetEvent::Video { seq, width, height, keyframe, data } => {
                 self.frame = Some((width as u32, height as u32));
@@ -755,7 +763,11 @@ impl ApplicationHandler<NetEvent> for App {
                     }
                 }
             }
-            NetEvent::Clipboard(text) => self.on_clipboard_from_host(text),
+            NetEvent::Clipboard(text) => {
+                self.clip.receive(text, Instant::now());
+                #[cfg(any(target_os = "macos", windows))]
+                self.sync_clipboard();
+            }
             NetEvent::HostStatus(s) => {
                 // 로그는 호스트가 보낸 그대로(대시보드가 읽음), 창 제목은 지금 언어로
                 if !s.is_empty() {
@@ -780,19 +792,17 @@ impl ApplicationHandler<NetEvent> for App {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
+        let active = self.focused && self.connected;
         if now >= self.next_poll {
             self.next_poll = now + Duration::from_millis(300);
             #[cfg(target_os = "macos")]
-            if self.focused && self.connected {
+            if active {
                 self.sync_caps_lock();
-                self.poll_clipboard();
             }
-            #[cfg(windows)]
-            if self.focused && self.connected {
-                self.poll_clipboard();
-            }
+            #[cfg(any(target_os = "macos", windows))]
+            self.sync_clipboard();
         }
-        if self.focused && self.connected {
+        if active || self.clip.unfinished() {
             el.set_control_flow(ControlFlow::WaitUntil(self.next_poll));
         } else {
             el.set_control_flow(ControlFlow::Wait);

@@ -1,7 +1,7 @@
 //! BGRA → I420(YUV 4:2:0) 변환 (BT.709, 제한 범위). 선택적으로 1/2 축소.
 //!
 //! 변경된 영역만 변환해 기존 I420 버퍼에 덮어쓰므로, 터미널 타이핑처럼
-//! 작은 변화는 거의 비용이 들지 않는다. 큰 영역은 여러 스레드로 나눠 처리한다.
+//! 작은 변화는 거의 비용이 들지 않는다. 한 번에 많은 픽셀을 계산하는 명령(AVX2)이 있으면 그것을 쓴다.
 
 pub struct I420 {
     pub width: usize,
@@ -55,23 +55,145 @@ impl Rect {
     }
 }
 
+/// 한 줄의 밝기(Y). BT.709 제한 범위: Y = 16 + (0.2126R + 0.7152G + 0.0722B) * 219/255
 #[inline(always)]
-fn luma(r: u32, g: u32, b: u32) -> u8 {
-    // BT.709 제한 범위: Y = 16 + (0.2126R + 0.7152G + 0.0722B) * 219/255
-    (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8
+fn luma_row(src: &[u8], dst: &mut [u8]) {
+    for (d, p) in dst.iter_mut().zip(src.chunks_exact(4)) {
+        let (b, g, r) = (p[0] as u16, p[1] as u16, p[2] as u16);
+        *d = ((47 * r + 157 * g + 16 * b + 128) >> 8) as u8 + 16;
+    }
 }
 
-/// r4/g4/b4: 4픽셀 합계
+/// 두 줄의 색(U, V). 2x2 픽셀마다 하나씩
 #[inline(always)]
-fn chroma(r4: i32, g4: i32, b4: i32) -> (u8, u8) {
-    let u = ((-26 * r4 - 86 * g4 + 112 * b4 + 512) >> 10) + 128;
-    let v = ((112 * r4 - 102 * g4 - 10 * b4 + 512) >> 10) + 128;
-    (u.clamp(0, 255) as u8, v.clamp(0, 255) as u8)
+fn chroma_row(s0: &[u8], s1: &[u8], us: &mut [u8], vs: &mut [u8]) {
+    for (((u, v), a), b) in us.iter_mut().zip(vs.iter_mut()).zip(s0.chunks_exact(8)).zip(s1.chunks_exact(8)) {
+        let sum = |i: usize| a[i] as i32 + a[i + 4] as i32 + b[i] as i32 + b[i + 4] as i32;
+        let (b4, g4, r4) = (sum(0), sum(1), sum(2));
+        *u = (((-26 * r4 - 86 * g4 + 112 * b4 + 512) >> 10) + 128) as u8;
+        *v = (((112 * r4 - 102 * g4 - 10 * b4 + 512) >> 10) + 128) as u8;
+    }
+}
+
+/// 두 줄을 가로세로 1/2 로 줄여 한 줄로 (2x2 픽셀 평균)
+#[inline(always)]
+fn halve_row(s0: &[u8], s1: &[u8], dst: &mut [u8]) {
+    for ((d, a), b) in dst.chunks_exact_mut(4).zip(s0.chunks_exact(8)).zip(s1.chunks_exact(8)) {
+        for c in 0..4 {
+            d[c] = ((a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16 + 2) >> 2) as u8;
+        }
+    }
+}
+
+/// 위 계산을 한 번에 32픽셀씩 하는 AVX2 구현 (결과는 똑같다). 처리한 픽셀 수를 돌려주며 나머지는 부르는 쪽이 한다.
+#[cfg(target_arch = "x86_64")]
+mod avx2 {
+    use core::arch::x86_64::*;
+
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn two_rows(s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8]) -> usize {
+        let n = y0.len() / 32 * 32;
+        assert!(s0.len() >= n * 4 && s1.len() >= n * 4 && y1.len() >= n && u.len() >= n / 2 && v.len() >= n / 2);
+        // 16비트 값 두 개(B·R 또는 G)에 곱할 계수
+        let pair = |lo: i16, hi: i16| _mm256_set1_epi32(((hi as u16 as i32) << 16) | lo as u16 as i32);
+        let (y_br, y_g) = (pair(16, 47), pair(157, 0));
+        let (u_br, u_g) = (pair(112, -26), pair(-86, 0));
+        let (v_br, v_g) = (pair(-10, 112), pair(-102, 0));
+        let (r8, r10) = (_mm256_set1_epi32(128), _mm256_set1_epi32(512));
+        let low = _mm256_set1_epi16(0xFF);
+        // pack 명령은 128비트 단위로 섞이므로 원래 순서로 되돌린다
+        let order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+        let mut x = 0;
+        while x < n {
+            let zero = _mm256_setzero_si256();
+            let (mut ya, mut yb, mut tu, mut tv) = ([zero; 4], [zero; 4], [zero; 4], [zero; 4]);
+            for k in 0..4 {
+                let a = _mm256_loadu_si256(s0.as_ptr().add((x + k * 8) * 4).cast());
+                let b = _mm256_loadu_si256(s1.as_ptr().add((x + k * 8) * 4).cast());
+                let (a_br, a_g) = (_mm256_and_si256(a, low), _mm256_srli_epi16(a, 8));
+                let (b_br, b_g) = (_mm256_and_si256(b, low), _mm256_srli_epi16(b, 8));
+                let weigh = |br, g, c_br, c_g| _mm256_add_epi32(_mm256_madd_epi16(br, c_br), _mm256_madd_epi16(g, c_g));
+                ya[k] = _mm256_srli_epi32(_mm256_add_epi32(weigh(a_br, a_g, y_br, y_g), r8), 8);
+                yb[k] = _mm256_srli_epi32(_mm256_add_epi32(weigh(b_br, b_g, y_br, y_g), r8), 8);
+                let (br, g) = (_mm256_add_epi16(a_br, b_br), _mm256_add_epi16(a_g, b_g));
+                tu[k] = weigh(br, g, u_br, u_g);
+                tv[k] = weigh(br, g, v_br, v_g);
+            }
+            let pack_y = |t: [__m256i; 4]| {
+                let p = _mm256_packus_epi16(_mm256_packs_epi32(t[0], t[1]), _mm256_packs_epi32(t[2], t[3]));
+                _mm256_add_epi8(_mm256_permutevar8x32_epi32(p, order), _mm256_set1_epi8(16))
+            };
+            _mm256_storeu_si256(y0.as_mut_ptr().add(x).cast(), pack_y(ya));
+            _mm256_storeu_si256(y1.as_mut_ptr().add(x).cast(), pack_y(yb));
+            let pack_c = |t: [__m256i; 4]| {
+                let sum = |a, b| _mm256_srai_epi32(_mm256_add_epi32(_mm256_hadd_epi32(a, b), r10), 10);
+                let p = _mm256_packs_epi32(sum(t[0], t[1]), sum(t[2], t[3]));
+                _mm256_add_epi16(_mm256_permutevar8x32_epi32(p, order), _mm256_set1_epi16(128))
+            };
+            let c = _mm256_permute4x64_epi64(_mm256_packus_epi16(pack_c(tu), pack_c(tv)), 0b11_01_10_00);
+            _mm_storeu_si128(u.as_mut_ptr().add(x / 2).cast(), _mm256_castsi256_si128(c));
+            _mm_storeu_si128(v.as_mut_ptr().add(x / 2).cast(), _mm256_extracti128_si256(c, 1));
+            x += 32;
+        }
+        n
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn halve_row(s0: &[u8], s1: &[u8], dst: &mut [u8]) -> usize {
+        let n = dst.len() / 32 * 8;
+        assert!(s0.len() >= n * 8 && s1.len() >= n * 8);
+        // 옆 픽셀의 같은 색끼리 나란히 놓고 더한다
+        let pair = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15));
+        let (one, two) = (_mm256_set1_epi8(1), _mm256_set1_epi16(2));
+        let mut x = 0;
+        while x < n {
+            let row = |s: &[u8], k: usize| {
+                let p = _mm256_loadu_si256(s.as_ptr().add((x * 2 + k) * 4).cast());
+                _mm256_maddubs_epi16(_mm256_shuffle_epi8(p, pair), one)
+            };
+            let mean = |k| _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(row(s0, k), row(s1, k)), two), 2);
+            let p = _mm256_permute4x64_epi64(_mm256_packus_epi16(mean(0), mean(8)), 0b11_01_10_00);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(x * 4).cast(), p);
+            x += 8;
+        }
+        n
+    }
+}
+
+/// 한 번에 많은 픽셀을 계산하는 명령(AVX2)을 이 CPU 에서 쓸 수 있는지
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// 원본 두 줄 → Y 두 줄과 U·V 한 줄. `fast` = AVX2 를 쓸 수 있음
+fn two_rows(fast: bool, s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+    let n = match fast {
+        #[cfg(target_arch = "x86_64")]
+        true => unsafe { avx2::two_rows(s0, s1, y0, y1, u, v) },
+        _ => 0,
+    };
+    luma_row(&s0[n * 4..], &mut y0[n..]);
+    luma_row(&s1[n * 4..], &mut y1[n..]);
+    chroma_row(&s0[n * 4..], &s1[n * 4..], &mut u[n / 2..], &mut v[n / 2..]);
+}
+
+/// 원본 두 줄 → 1/2 로 줄인 한 줄. `fast` = AVX2 를 쓸 수 있음
+fn halve(fast: bool, s0: &[u8], s1: &[u8], dst: &mut [u8]) {
+    let n = match fast {
+        #[cfg(target_arch = "x86_64")]
+        true => unsafe { avx2::halve_row(s0, s1, dst) },
+        _ => 0,
+    };
+    halve_row(&s0[n * 8..], &s1[n * 8..], &mut dst[n * 4..]);
 }
 
 /// 한 띠(band)를 변환. `ys` 는 by0 행부터, `us`/`vs` 는 by0/2 행부터 시작하는 슬라이스.
 #[allow(clippy::too_many_arguments)]
 fn convert_band(
+    fast: bool,
     src: &[u8],
     pitch: usize,
     scale: usize,
@@ -85,81 +207,38 @@ fn convert_band(
     by1: usize,
 ) {
     let cw = w / 2;
-    let mut y = by0;
-    while y < by1 {
+    let n = x1 - x0;
+    let row = |y: usize| &src[y * pitch + x0 * scale * 4..][..n * scale * 4];
+    let mut half = vec![0u8; if scale == 1 { 0 } else { n * 4 * 2 }];
+    for y in (by0..by1).step_by(2) {
         let local = y - by0;
-        let (row0, rest) = ys[local * w..].split_at_mut(w);
-        let row1 = &mut rest[..w];
-        let urow = &mut us[(local / 2) * cw..(local / 2) * cw + cw];
-        let vrow = &mut vs[(local / 2) * cw..(local / 2) * cw + cw];
+        let (y0, y1) = ys[local * w..(local + 2) * w].split_at_mut(w);
+        let (y0, y1) = (&mut y0[x0..x1], &mut y1[x0..x1]);
+        let c = local / 2 * cw + x0 / 2;
+        let (u, v) = (&mut us[c..c + n / 2], &mut vs[c..c + n / 2]);
         if scale == 1 {
-            let s0 = &src[y * pitch..];
-            let s1 = &src[(y + 1) * pitch..];
-            let mut x = x0;
-            while x < x1 {
-                let i = x * 4;
-                let (b00, g00, r00) = (s0[i] as u32, s0[i + 1] as u32, s0[i + 2] as u32);
-                let (b01, g01, r01) = (s0[i + 4] as u32, s0[i + 5] as u32, s0[i + 6] as u32);
-                let (b10, g10, r10) = (s1[i] as u32, s1[i + 1] as u32, s1[i + 2] as u32);
-                let (b11, g11, r11) = (s1[i + 4] as u32, s1[i + 5] as u32, s1[i + 6] as u32);
-                row0[x] = luma(r00, g00, b00);
-                row0[x + 1] = luma(r01, g01, b01);
-                row1[x] = luma(r10, g10, b10);
-                row1[x + 1] = luma(r11, g11, b11);
-                let (u, v) = chroma(
-                    (r00 + r01 + r10 + r11) as i32,
-                    (g00 + g01 + g10 + g11) as i32,
-                    (b00 + b01 + b10 + b11) as i32,
-                );
-                urow[x / 2] = u;
-                vrow[x / 2] = v;
-                x += 2;
-            }
+            two_rows(fast, row(y), row(y + 1), y0, y1, u, v);
         } else {
-            // 1/2 축소: 목적지 2x2 블록 = 원본 4x4 픽셀
-            let sy = y * 2;
-            let rows = [&src[sy * pitch..], &src[(sy + 1) * pitch..], &src[(sy + 2) * pitch..], &src[(sy + 3) * pitch..]];
-            let mut x = x0;
-            while x < x1 {
-                let sx = x * 2 * 4;
-                let mut cr = 0i32;
-                let mut cg = 0i32;
-                let mut cb = 0i32;
-                for (dy, out) in [(0usize, &mut *row0), (2usize, &mut *row1)] {
-                    for dx in 0..2usize {
-                        let mut r = 0u32;
-                        let mut g = 0u32;
-                        let mut b = 0u32;
-                        for ry in 0..2 {
-                            let row = rows[dy + ry];
-                            for rx in 0..2 {
-                                let i = sx + (dx * 2 + rx) * 4;
-                                b += row[i] as u32;
-                                g += row[i + 1] as u32;
-                                r += row[i + 2] as u32;
-                            }
-                        }
-                        out[x + dx] = luma((r + 2) >> 2, (g + 2) >> 2, (b + 2) >> 2);
-                        cr += r as i32;
-                        cg += g as i32;
-                        cb += b as i32;
-                    }
-                }
-                let (u, v) = chroma((cr + 2) >> 2, (cg + 2) >> 2, (cb + 2) >> 2);
-                urow[x / 2] = u;
-                vrow[x / 2] = v;
-                x += 2;
-            }
+            // 1/2 축소: 목적지 두 줄 = 원본 네 줄
+            let (h0, h1) = half.split_at_mut(n * 4);
+            halve(fast, row(y * 2), row(y * 2 + 1), h0);
+            halve(fast, row(y * 2 + 2), row(y * 2 + 3), h1);
+            two_rows(fast, h0, h1, y0, y1, u, v);
         }
-        y += 2;
     }
 }
 
-/// `rect` 영역을 변환한다. 큰 영역은 여러 스레드로 분할.
+/// `rect` 영역을 변환한다.
 pub fn convert_rect(src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect: Rect) {
+    convert_with(has_avx2(), src, pitch, scale, dst, rect);
+}
+
+fn convert_with(fast: bool, src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect: Rect) {
     let w = dst.width;
-    let threads = if rect.area() >= 300_000 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
+    // AVX2 로는 전체 화면도 1ms 안팎이라, 스레드를 나누면 만들고 깨우는 비용이 더 크다.
+    // 없는 CPU 에서만 큰 영역을 나눠 처리한다
+    let threads = if !fast && rect.area() * scale * scale >= 1_000_000 {
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 4)
     } else {
         1
     };
@@ -171,7 +250,7 @@ pub fn convert_rect(src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect
     let vs = &mut dst.v[(rect.y0 / 2) * (w / 2)..(rect.y1 / 2) * (w / 2)];
 
     if threads == 1 {
-        convert_band(src, pitch, scale, w, ys, us, vs, rect.x0, rect.x1, rect.y0, rect.y1);
+        convert_band(fast, src, pitch, scale, w, ys, us, vs, rect.x0, rect.x1, rect.y0, rect.y1);
         return;
     }
     std::thread::scope(|s| {
@@ -189,7 +268,7 @@ pub fn convert_rect(src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect
             us = ur;
             vs = vr;
             let (x0, x1) = (rect.x0, rect.x1);
-            s.spawn(move || convert_band(src, pitch, scale, w, yb, ub, vb, x0, x1, by0, by1));
+            s.spawn(move || convert_band(fast, src, pitch, scale, w, yb, ub, vb, x0, x1, by0, by1));
             by0 = by1;
         }
     });
@@ -259,17 +338,84 @@ mod tests {
         assert!((dst.v[0] as i32 - 240).abs() <= 1, "v={}", dst.v[0]);
     }
 
-    #[test]
-    fn threaded_matches_single() {
-        let (w, h) = (1280, 720);
-        let src: Vec<u8> = (0..w * h * 4).map(|i| ((i * 31) ^ (i >> 7)) as u8).collect();
-        let mut a = I420::new(w, h);
-        let mut b = I420::new(w, h);
-        convert_rect(&src, w * 4, 1, &mut a, Rect { x0: 0, y0: 0, x1: w, y1: h });
-        for band in (0..h).step_by(16) {
-            convert_rect(&src, w * 4, 1, &mut b, Rect { x0: 0, y0: band, x1: w, y1: band + 16 });
+    /// 아무 규칙이 없는 그림 (모든 값이 고르게 나온다)
+    fn noise(len: usize) -> Vec<u8> {
+        let mut r = 1u32;
+        (0..len)
+            .map(|_| {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                r as u8
+            })
+            .collect()
+    }
+
+    /// 한 픽셀씩 식 그대로 계산한 값 (축소 배율 1)
+    fn plain(src: &[u8], pitch: usize, dst: &mut I420, rect: Rect) {
+        let w = dst.width;
+        for y in rect.y0..rect.y1 {
+            for x in rect.x0..rect.x1 {
+                let p = |x: usize, y: usize, c: usize| src[y * pitch + x * 4 + c] as i32;
+                let (b, g, r) = (p(x, y, 0), p(x, y, 1), p(x, y, 2));
+                dst.y[y * w + x] = (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8;
+                if x % 2 == 0 && y % 2 == 0 {
+                    let sum = |c| p(x, y, c) + p(x + 1, y, c) + p(x, y + 1, c) + p(x + 1, y + 1, c);
+                    let (b, g, r) = (sum(0), sum(1), sum(2));
+                    let i = y / 2 * (w / 2) + x / 2;
+                    dst.u[i] = (((-26 * r - 86 * g + 112 * b + 512) >> 10) + 128) as u8;
+                    dst.v[i] = (((112 * r - 102 * g - 10 * b + 512) >> 10) + 128) as u8;
+                }
+            }
         }
-        assert!(a.y == b.y && a.u == b.u && a.v == b.v);
+    }
+
+    #[test]
+    fn every_path_gives_the_same_picture() {
+        let (w, h) = (1282, 802); // 32로 나누어떨어지지 않는 폭, 큰 영역은 스레드로 나뉜다
+        let pitch = w * 4 + 12;
+        let src = noise(pitch * h);
+        for rect in [
+            Rect { x0: 0, y0: 0, x1: w, y1: h },
+            Rect { x0: 2, y0: 6, x1: 2 + 34, y1: 10 },
+            Rect { x0: 126, y0: 100, x1: 126 + 30, y1: 102 },
+            Rect { x0: 640, y0: 0, x1: w, y1: 16 },
+        ] {
+            let mut want = I420::new(w, h);
+            plain(&src, pitch, &mut want, rect);
+            for fast in [false, has_avx2()] {
+                let mut got = I420::new(w, h);
+                convert_with(fast, &src, pitch, 1, &mut got, rect);
+                assert!(got.y == want.y && got.u == want.u && got.v == want.v, "{rect:?} fast={fast}");
+            }
+        }
+    }
+
+    #[test]
+    fn halving_gives_the_mean_of_four_pixels() {
+        let (w, h) = (1284, 808);
+        let pitch = w * 4 + 20;
+        let src = noise(pitch * h);
+        // 원본을 먼저 줄인 그림
+        let (dw, dh) = (w / 2, h / 2);
+        let mut small = vec![0u8; dw * dh * 4];
+        for y in 0..dh {
+            for x in 0..dw {
+                for c in 0..4 {
+                    let p = |dx: usize, dy: usize| src[(y * 2 + dy) * pitch + (x * 2 + dx) * 4 + c] as u32;
+                    small[(y * dw + x) * 4 + c] = ((p(0, 0) + p(1, 0) + p(0, 1) + p(1, 1) + 2) / 4) as u8;
+                }
+            }
+        }
+        for rect in [Rect { x0: 0, y0: 0, x1: dw, y1: dh }, Rect { x0: 6, y0: 2, x1: 6 + 46, y1: 12 }] {
+            let mut want = I420::new(dw, dh);
+            plain(&small, dw * 4, &mut want, rect);
+            for fast in [false, has_avx2()] {
+                let mut got = I420::new(dw, dh);
+                convert_with(fast, &src, pitch, 2, &mut got, rect);
+                assert!(got.y == want.y && got.u == want.u && got.v == want.v, "{rect:?} fast={fast}");
+            }
+        }
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use miles_common::log;
@@ -24,9 +24,10 @@ use crate::convert::{self, Rect, I420};
 use crate::cursor::CursorCache;
 use crate::encoder::{EncodeSettings, H264};
 use crate::platform::capture::{self, Capturer};
+use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
-use crate::types::{CaptureError, Dirty, IRect, Mapping};
+use crate::types::{really_extended, CaptureError, Dirty, IRect, Mapping};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Downscale {
@@ -56,7 +57,7 @@ pub struct Shared {
     /// 접속한 기기 주소
     pub peer: SocketAddr,
     /// 제어를 시작한 시각 (유닉스 ms)
-    pub since_ms: u64,
+    pub since_ms: AtomicU64,
     /// 보낸 영상 프레임 수 / 바이트 수 (대시보드 표시용)
     pub frames: AtomicU64,
     pub bytes: AtomicU64,
@@ -70,7 +71,10 @@ pub struct Shared {
     audio_queued: AtomicUsize,
     tx: Sender<Vec<u8>>,
     control: TcpStream,
+    /// 보냈지만 아직 ACK 가 오지 않은 프레임
     inflight: Mutex<VecDeque<(u32, Instant)>>,
+    /// ACK 가 왔거나 세션이 끝났음을 영상 스레드에 알린다
+    acked: Condvar,
     want_key: AtomicBool,
     next_monitor: AtomicBool,
     mapping: Mutex<Option<Mapping>>,
@@ -87,7 +91,7 @@ impl Shared {
         Arc::new(Shared {
             stop: AtomicBool::new(false),
             peer,
-            since_ms: 0,
+            since_ms: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             size: Mutex::new((0, 0)),
@@ -97,6 +101,7 @@ impl Shared {
             tx,
             control,
             inflight: Mutex::new(VecDeque::new()),
+            acked: Condvar::new(),
             want_key: AtomicBool::new(false),
             next_monitor: AtomicBool::new(false),
             mapping: Mutex::new(None),
@@ -108,9 +113,10 @@ impl Shared {
         let _ = self.tx.send(msg);
     }
 
-    /// 소리 메시지를 보낸다. 회선이 막혀 이미 0.5초 넘게 밀려 있으면 버린다
-    pub fn send_audio(&self, msg: Vec<u8>) {
-        if self.audio_queued.load(Ordering::Relaxed) < MAX_AUDIO_QUEUED {
+    /// 소리 메시지를 보낸다. 회선이 막혀 이미 0.5초 넘게 밀려 있으면 버린다.
+    /// `end` = 소리가 끝났다는 알림: 버리면 기기가 계속 다음 소리를 기다리므로 항상 보낸다
+    pub fn send_audio(&self, msg: Vec<u8>, end: bool) {
+        if end || self.audio_queued.load(Ordering::Relaxed) < MAX_AUDIO_QUEUED {
             self.audio_queued.fetch_add(1, Ordering::Relaxed);
             self.send(msg);
         }
@@ -124,15 +130,28 @@ impl Shared {
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.control.shutdown(Shutdown::Both);
+        self.acked.notify_all();
     }
 
-    fn inflight_len(&self) -> usize {
-        let mut q = self.inflight.lock().unwrap();
-        // ACK 가 오지 않는 프레임은 3초 후 포기 (파이프라인이 멈추지 않도록)
+    /// ACK 가 오지 않는 프레임은 3초 후 포기한다 (파이프라인이 멈추지 않도록)
+    fn drop_lost(q: &mut VecDeque<(u32, Instant)>) {
         while q.front().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
             q.pop_front();
         }
-        q.len()
+    }
+
+    /// 보내 둔 프레임이 `max` 개보다 적어질 때까지 최대 `timeout` 동안 기다린다. ACK 가 오면 바로 깨어난다.
+    /// 반환: 지금 새 프레임을 보내도 되는지
+    fn wait_for_ack(&self, max: usize, timeout: Duration) -> bool {
+        let q = self.inflight.lock().unwrap();
+        let (q, _) = self
+            .acked
+            .wait_timeout_while(q, timeout, |q| {
+                Self::drop_lost(q);
+                q.len() >= max && !self.stop.load(Ordering::Relaxed)
+            })
+            .unwrap();
+        q.len() < max
     }
 
     fn push_inflight(&self, seq: u32) {
@@ -153,6 +172,8 @@ impl Shared {
                 break;
             }
         }
+        drop(q);
+        self.acked.notify_all();
     }
 }
 
@@ -168,7 +189,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
     let sh = Arc::new(Shared {
         stop: AtomicBool::new(false),
         peer,
-        since_ms: now_ms(),
+        since_ms: AtomicU64::new(now_ms()),
         frames: AtomicU64::new(0),
         bytes: AtomicU64::new(0),
         size: Mutex::new((0, 0)),
@@ -178,6 +199,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         tx: tx.clone(),
         control,
         inflight: Mutex::new(VecDeque::new()),
+        acked: Condvar::new(),
         want_key: AtomicBool::new(true),
         next_monitor: AtomicBool::new(false),
         mapping: Mutex::new(None),
@@ -238,14 +260,18 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
                 }
                 // 클라이언트는 2초마다 핑을 보낸다. 응답이 없으면 연결이 끊긴 것
                 let ok = match reader.recv() {
-                    Ok(raw) => match ClientMsg::decode(&raw) {
-                        Ok(ClientMsg::Ping { t, audio }) => {
-                            sh.audio_on.store(audio, Ordering::Relaxed);
-                            writer.send(&HostMsg::Pong { t }.encode()).is_ok()
+                    Ok(raw) => {
+                        // 오래 기다린 뒤 차례가 왔을 때 '응답 없는 연결'로 보이지 않도록
+                        sh.last_rx.store(now_ms(), Ordering::Relaxed);
+                        match ClientMsg::decode(&raw) {
+                            Ok(ClientMsg::Ping { t, audio }) => {
+                                sh.audio_on.store(audio, Ordering::Relaxed);
+                                writer.send(&HostMsg::Pong { t }.encode()).is_ok()
+                            }
+                            Ok(_) => true,
+                            Err(_) => false,
                         }
-                        Ok(_) => true,
-                        Err(_) => false,
-                    },
+                    }
                     Err(_) => false,
                 };
                 if !ok {
@@ -256,10 +282,14 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
             }
         }
     }
-    if waited && writer.send(&HostMsg::Status { text: String::new() }.encode()).is_err() {
+    // 제어권을 받는 순간에 '끄기'를 누르면 끄는 쪽이 이 연결을 못 보고 지나칠 수 있으므로 한 번 더 확인한다
+    if hub.disabled.load(Ordering::SeqCst)
+        || (waited && writer.send(&HostMsg::Status { text: String::new() }.encode()).is_err())
+    {
         hub.release(&sh);
         return;
     }
+    sh.since_ms.store(now_ms(), Ordering::Relaxed);
     hub.event("connect", format!("연결됨: {} — 제어 시작", peer.ip()));
 
     let writer_thread = {
@@ -275,20 +305,16 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         let sh = sh.clone();
         std::thread::Builder::new().name("audio".into()).spawn(move || crate::audio::run(sh, kbps)).unwrap()
     });
-    let (clip_tx, clip_rx) = mpsc::channel::<String>();
-    let clip_thread = if settings.clipboard {
-        let sh = sh.clone();
-        let out = tx.clone();
+    let clip = settings.clipboard.then(|| {
+        let inbox = Arc::new(Inbox::new());
         let stop = Arc::new(AtomicBool::new(false));
-        let stop2 = stop.clone();
-        let handle = std::thread::Builder::new()
+        let (out, inbox2, stop2) = (tx.clone(), inbox.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
             .name("clipboard".into())
-            .spawn(move || crate::platform::clipboard::run(out, clip_rx, stop2))
+            .spawn(move || crate::platform::clipboard::run(out, inbox2, stop2))
             .unwrap();
-        Some((handle, stop, sh))
-    } else {
-        None
-    };
+        (thread, inbox, stop)
+    });
     drop(tx);
 
     sys::boost_thread();
@@ -315,14 +341,18 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
             }
             ClientMsg::MouseButton { button, down } => inj.mouse_button(button, down),
             ClientMsg::Wheel { dx, dy } => inj.wheel(dx, dy),
-            ClientMsg::Key { scancode, extended, down } => inj.key(scancode, extended, down),
+            ClientMsg::Key { scancode, extended, down } => {
+                inj.key(scancode, really_extended(scancode, extended), down)
+            }
             ClientMsg::VirtualKey { vk, down } => inj.virtual_key(vk, down),
             ClientMsg::ReleaseAll => inj.release_all(),
             ClientMsg::CapsLock { on } => inj.caps_lock(on),
             ClientMsg::FrameAck { seq } => sh.ack(seq),
             ClientMsg::RequestKeyframe => sh.want_key.store(true, Ordering::Relaxed),
             ClientMsg::Clipboard { text } => {
-                let _ = clip_tx.send(text);
+                if let Some((_, inbox, _)) = &clip {
+                    inbox.put(text);
+                }
             }
             ClientMsg::NextMonitor => sh.next_monitor.store(true, Ordering::Relaxed),
             ClientMsg::Ping { t, audio } => {
@@ -338,8 +368,9 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
     if let Some(h) = audio_thread {
         let _ = h.join();
     }
-    if let Some((h, stop, _)) = clip_thread {
+    if let Some((h, inbox, stop)) = clip {
         stop.store(true, Ordering::Relaxed);
+        inbox.wake();
         let _ = h.join();
     }
     hub.release(&sh);
@@ -402,7 +433,12 @@ struct Pipeline {
     enc: Option<H264>,
 }
 
-fn open_pipeline(sh: &Shared, settings: &HostSettings, monitor_index: &mut usize) -> Result<Pipeline, String> {
+fn open_pipeline(
+    sh: &Shared,
+    settings: &HostSettings,
+    monitor_index: &mut usize,
+    rare: &mut RareLog,
+) -> Result<Pipeline, String> {
     let monitors = capture::enumerate_monitors().map_err(|e| format!("모니터 열거 실패: {e}"))?;
     if monitors.is_empty() {
         return Err("연결된 모니터가 없습니다 (모니터를 켜거나 HDMI 더미 플러그를 사용하세요)".into());
@@ -414,8 +450,9 @@ fn open_pipeline(sh: &Shared, settings: &HostSettings, monitor_index: &mut usize
     let choose = |w: usize, h: usize| match settings.downscale {
         Downscale::Off => 1,
         Downscale::Half => 2,
+        // 세로로 돌린 모니터도 같은 기준으로 (긴 쪽, 짧은 쪽)
         Downscale::Auto => {
-            if w > 3200 || h > 2160 {
+            if w.max(h) > 3200 || w.min(h) > 2160 {
                 2
             } else {
                 1
@@ -432,7 +469,7 @@ fn open_pipeline(sh: &Shared, settings: &HostSettings, monitor_index: &mut usize
     let mut fw = (cap.width as usize / conv) & !1;
     let mut fh = (cap.height as usize / conv) & !1;
     // 인코더 한계(3840x2160)를 넘으면 강제로 축소 (변환 단계는 1/2 축소까지만 지원)
-    if (fw > 3840 || fh > 2160) && conv == 1 {
+    if (fw.max(fh) > 3840 || fw.min(fh) > 2160) && conv == 1 {
         conv = 2;
         fw = (cap.width as usize / conv) & !1;
         fh = (cap.height as usize / conv) & !1;
@@ -445,7 +482,7 @@ fn open_pipeline(sh: &Shared, settings: &HostSettings, monitor_index: &mut usize
         monitor: mon.rect,
         virt,
     });
-    log!(
+    rare.log(format!(
         "캡처 시작: 모니터 {}/{} {} {}x{}{}",
         *monitor_index + 1,
         monitors.len(),
@@ -453,7 +490,7 @@ fn open_pipeline(sh: &Shared, settings: &HostSettings, monitor_index: &mut usize
         sw,
         sh_,
         if total > 1 { format!(" → {fw}x{fh} 로 축소") } else { String::new() }
-    );
+    ));
     sh.send(
         HostMsg::Hello {
             width: fw as u16,
@@ -497,12 +534,60 @@ fn plan_regions(d: &Dirty, p: &Pipeline) -> (bool, Vec<Rect>, Vec<IRect>) {
     (false, rects, src)
 }
 
+/// 프레임 간격 맞추기: 최대 `fps` 를 지키면서, 조금 늦게 깨어나도 평균 속도가 떨어지지 않게 한다.
+struct Pacer {
+    interval: Duration,
+    /// 다음 프레임을 보내도 되는 시각
+    next: Instant,
+}
+
+impl Pacer {
+    fn new(fps: u32, now: Instant) -> Pacer {
+        Pacer { interval: Duration::from_secs_f64(1.0 / fps.clamp(1, 240) as f64), next: now }
+    }
+
+    /// 다음 프레임까지 남은 시간
+    fn wait(&self, now: Instant) -> Duration {
+        self.next.saturating_duration_since(now)
+    }
+
+    /// `now` 에 프레임을 보냈다
+    fn sent(&mut self, now: Instant) {
+        // 조금 늦은 만큼은 다음 간격에서 줄이고, 한 간격 넘게 쉬었으면(정지 화면) 지금부터 새로 센다
+        self.next = if now < self.next + self.interval { self.next + self.interval } else { now + self.interval };
+    }
+}
+
+/// 같은 일이 되풀이될 때 로그가 넘치지 않도록 같은 글은 1분에 한 번만 적는다.
+#[derive(Default)]
+struct RareLog {
+    recent: Vec<(String, Instant)>,
+}
+
+impl RareLog {
+    fn is_new(&mut self, text: &str, now: Instant) -> bool {
+        self.recent.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(60));
+        if self.recent.iter().any(|(t, _)| t == text) {
+            return false;
+        }
+        self.recent.push((text.to_string(), now));
+        true
+    }
+
+    fn log(&mut self, text: String) {
+        if self.is_new(&text, Instant::now()) {
+            log!("{text}");
+        }
+    }
+}
+
 fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
     sys::boost_thread();
-    // 연결 중에는 절전/화면 꺼짐(→ 잠금화면) 방지
+    // 연결 중에는 절전/화면 꺼짐(→ 잠금화면) 방지. 이미 꺼져 있는 화면은 켠다
     let _awake = sys::KeepAwake::new();
     const REFINE_FRAMES: u32 = 2;
-    let min_interval = Duration::from_secs_f64(1.0 / settings.encode.fps.clamp(1, 240) as f64);
+    /// 화면 변화를 기다리는 시간. 변화가 있으면 바로 깨어난다
+    const IDLE_MS: u32 = 250;
     let refine_delay = Duration::from_millis(90);
     let max_inflight = settings.max_inflight.max(1);
     let start = Instant::now();
@@ -512,8 +597,9 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
     let mut cursors = CursorCache::default();
     let mut cursor_visible: Option<bool> = None;
     let mut last_error: Option<String> = None;
+    let mut rare = RareLog::default();
     let mut seq: u32 = 0;
-    let mut last_encode = Instant::now() - Duration::from_secs(1);
+    let mut pacer = Pacer::new(settings.encode.fps, Instant::now());
     let mut refine_left = 0u32;
     let mut refine_at = Instant::now();
     let mut buf = Vec::with_capacity(1 << 20);
@@ -526,7 +612,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
             pipe = None;
         }
         if pipe.is_none() {
-            match open_pipeline(&sh, &settings, &mut monitor_index) {
+            match open_pipeline(&sh, &settings, &mut monitor_index, &mut rare) {
                 Ok(p) => {
                     pipe = Some(p);
                     sh.want_key.store(true, Ordering::Relaxed);
@@ -547,20 +633,24 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
         }
         let p = pipe.as_mut().unwrap();
 
-        // 대기 시간 결정
+        // 지난 프레임 뒤로 최소 간격이 지날 때까지 잠든다. 그동안의 변경은 시스템이 모아 두었다가 한 번에 준다
+        let wait = pacer.wait(Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
         let now = Instant::now();
-        let can_send = sh.inflight_len() < max_inflight;
-        let want = p.cap.has_dirty()
-            || sh.want_key.load(Ordering::Relaxed)
-            || (refine_left > 0 && now >= refine_at);
-        let timeout = if want && can_send {
-            (last_encode + min_interval).saturating_duration_since(now).as_millis() as u32
-        } else if want {
-            3 // ACK 대기 중: 짧게 돌며 변경 영역 누적
-        } else if refine_left > 0 {
+        let want = p.cap.has_image()
+            && (p.cap.has_dirty() || sh.want_key.load(Ordering::Relaxed) || (refine_left > 0 && now >= refine_at));
+        // 보낼 것이 있는데 회선이 밀려 있으면 ACK 가 올 때까지 잠든다
+        if want && !sh.wait_for_ack(max_inflight, Duration::from_millis(100)) {
+            continue;
+        }
+        let timeout = if want {
+            0 // 기다리지 않고, 그동안 쌓인 변경까지 가져온다
+        } else if refine_left > 0 && p.cap.has_image() {
             refine_at.saturating_duration_since(now).as_millis() as u32 + 1
         } else {
-            250
+            IDLE_MS
         };
 
         match p.cap.acquire(timeout) {
@@ -589,7 +679,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
                 continue;
             }
             Err(CaptureError::Other(e)) => {
-                log!("캡처 오류: {e}");
+                rare.log(format!("캡처 오류: {e}"));
                 pipe = None;
                 std::thread::sleep(Duration::from_millis(300));
                 continue;
@@ -598,7 +688,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
 
         // 인코딩 여부 결정
         let now = Instant::now();
-        if now < last_encode + min_interval || sh.inflight_len() >= max_inflight || !p.cap.has_image() {
+        if !p.cap.has_image() || !sh.wait_for_ack(max_inflight, Duration::ZERO) {
             continue;
         }
         let dirty = p.cap.has_dirty();
@@ -619,8 +709,9 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
                 }
             });
             if let Err(e) = r {
-                log!("화면 읽기 실패: {e}");
+                rare.log(format!("화면 읽기 실패: {e}"));
                 pipe = None;
+                std::thread::sleep(Duration::from_millis(300));
                 continue;
             }
         }
@@ -629,7 +720,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
             match H264::new(&settings.encode) {
                 Ok(e) => p.enc = Some(e),
                 Err(e) => {
-                    log!("인코더 생성 실패: {e}");
+                    rare.log(format!("인코더 생성 실패: {e}"));
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 }
@@ -640,18 +731,24 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
         let is_key = match p.enc.as_mut().unwrap().encode(&p.img, key, ts, &mut buf) {
             Ok(k) => k,
             Err(e) => {
-                log!("인코딩 실패: {e}");
+                rare.log(format!("인코딩 실패: {e}"));
                 p.enc = None;
                 sh.want_key.store(true, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(300));
                 continue;
             }
         };
-        last_encode = now;
+        pacer.sent(now);
         if refine {
             refine_left -= 1;
             refine_at = now + refine_delay * 2;
         }
         if buf.is_empty() {
+            // 인코더가 이번 프레임을 건너뛰었다: 바뀐 내용이 사라지지 않도록 다시 보낸다
+            if key {
+                sh.want_key.store(true, Ordering::Relaxed);
+            }
+            refine_left = refine_left.max(1);
             continue;
         }
         seq = seq.wrapping_add(1);
@@ -668,4 +765,90 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
         "영상 전송 통계: {frames} 프레임, 평균 {:.1} Mbps",
         bytes as f64 * 8.0 / secs / 1_000_000.0
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Arc<Shared> {
+        Shared::for_test("100.1.1.1:5000".parse().unwrap())
+    }
+
+    #[test]
+    fn pacer_keeps_the_average_rate() {
+        let t = Instant::now();
+        let ms = |n: f64| t + Duration::from_secs_f64(n / 1000.0);
+        let mut p = Pacer::new(50, t); // 20ms 간격
+        assert_eq!(p.wait(t), Duration::ZERO);
+        // 매번 1.5ms 늦게 깨어나도 10프레임에 200ms (간격이 늘어나지 않음)
+        for i in 0..10 {
+            let now = ms(i as f64 * 20.0 + 1.5);
+            assert_eq!(p.wait(now), Duration::ZERO);
+            p.sent(now);
+            assert!((p.wait(now).as_secs_f64() * 1000.0 - 18.5).abs() < 0.01);
+        }
+        // 오래 쉰 뒤에는 밀린 프레임을 몰아서 보내지 않는다
+        p.sent(ms(5000.0));
+        assert_eq!(p.wait(ms(5000.0)), Duration::from_millis(20));
+    }
+
+    #[test]
+    fn waits_for_ack_and_wakes_up_at_once() {
+        let sh = shared();
+        for seq in 1..=3 {
+            sh.push_inflight(seq);
+        }
+        assert!(!sh.wait_for_ack(3, Duration::ZERO));
+        let t = Instant::now();
+        assert!(!sh.wait_for_ack(3, Duration::from_millis(30)));
+        assert!(t.elapsed() >= Duration::from_millis(25));
+        // 다른 스레드에서 ACK 가 오면 바로 깨어난다
+        let other = sh.clone();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            other.ack(1);
+        });
+        let t = Instant::now();
+        assert!(sh.wait_for_ack(3, Duration::from_secs(5)));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        h.join().unwrap();
+        // 세션이 끝나도 바로 깨어난다
+        sh.push_inflight(4);
+        let other = sh.clone();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            other.shutdown();
+        });
+        let t = Instant::now();
+        sh.wait_for_ack(3, Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(1));
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn end_of_sound_is_never_dropped() {
+        let sh = shared();
+        for _ in 0..MAX_AUDIO_QUEUED + 10 {
+            sh.send_audio(vec![HOST_AUDIO, 1], false);
+        }
+        assert_eq!(sh.audio_queued.load(Ordering::Relaxed), MAX_AUDIO_QUEUED);
+        sh.send_audio(vec![HOST_AUDIO], true);
+        assert_eq!(sh.audio_queued.load(Ordering::Relaxed), MAX_AUDIO_QUEUED + 1);
+    }
+
+    #[test]
+    fn repeated_lines_are_logged_once_a_minute() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let mut r = RareLog::default();
+        assert!(r.is_new("a", t));
+        assert!(r.is_new("b", at(1)));
+        assert!(!r.is_new("a", at(2))); // 번갈아 나와도 넘치지 않는다
+        assert!(!r.is_new("b", at(59)));
+        assert!(r.is_new("a", at(60)));
+        assert!(!r.is_new("b", at(60)));
+        assert!(r.is_new("b", at(61)));
+        assert_eq!(r.recent.len(), 2);
+    }
 }

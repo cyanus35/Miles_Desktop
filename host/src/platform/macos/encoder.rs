@@ -395,7 +395,10 @@ impl Vt {
         if let Some(e) = o.error {
             return Err(EncodeError(format!("인코딩 오류 (OSStatus {e})")));
         }
-        self.frames += 1;
+        // 인코더가 건너뛴 프레임은 세지 않는다: 첫 프레임이면 다음 프레임을 키프레임으로 만들어야 한다
+        if !out.is_empty() {
+            self.frames += 1;
+        }
         Ok(o.key && !out.is_empty())
     }
 }

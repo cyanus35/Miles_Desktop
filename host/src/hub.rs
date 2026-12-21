@@ -7,16 +7,17 @@
 //! - 같은 기기(같은 주소)에서 다시 접속했는데 이전 연결이 응답하지 않으면(네트워크 끊김 후 재접속)
 //!   이전 연결을 대신한다. 이전 연결이 살아 있으면(같은 기기에서 창을 두 개 연 경우) 새 연결도 대기한다.
 //!
-//! 상태 파일(상태 폴더의 host-status.json, Windows: %LOCALAPPDATA%\Miles_Desktop)은 1초마다 갱신되며
-//! Miles Desktop 대시보드가 읽는다.
+//! 상태 파일(상태 폴더의 host-status.json, Windows: %LOCALAPPDATA%\Miles_Desktop)은 Miles Desktop 대시보드가 읽는다.
+//! 제어 중에는 1초마다, 평소에는 2초마다, 그리고 상태가 바뀌면 바로 기록한다.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use miles_common::proc::output_within;
 use miles_common::{log, presence};
 
 use crate::session::Shared;
@@ -44,6 +45,9 @@ pub struct Hub {
     /// 대기 포트를 열 수 없음 등 문제 설명 (없으면 빈 문자열)
     note: Mutex<String>,
     events: Mutex<VecDeque<(u64, &'static str, String)>>,
+    /// 상태가 바뀌어 상태 파일을 바로 다시 써야 함
+    changed: Mutex<bool>,
+    changed_cv: Condvar,
     /// 상태 폴더 (호스트/클라이언트 동시 사용 방지 표시 파일 위치)
     state_dir: OnceLock<PathBuf>,
 }
@@ -57,6 +61,21 @@ impl Hub {
         while e.len() > 40 {
             e.pop_front();
         }
+        drop(e);
+        self.touch();
+    }
+
+    /// 상태 파일을 바로 다시 쓰게 한다
+    fn touch(&self) {
+        *self.changed.lock().unwrap() = true;
+        self.changed_cv.notify_all();
+    }
+
+    /// 상태가 바뀌거나 `every` 가 지날 때까지 기다린다
+    fn wait_change(&self, every: Duration) {
+        let c = self.changed.lock().unwrap();
+        let (mut c, _) = self.changed_cv.wait_timeout_while(c, every, |c| !*c).unwrap();
+        *c = false;
     }
 
     pub fn set_state_dir(&self, dir: PathBuf) {
@@ -80,6 +99,7 @@ impl Hub {
 
     pub fn set_note(&self, s: &str) {
         *self.note.lock().unwrap() = s.to_string();
+        self.touch();
     }
 
     pub fn claim(&self, sh: &Arc<Shared>) -> Claim {
@@ -147,8 +167,8 @@ pub fn device_name(ip: std::net::IpAddr) -> String {
     }
     let ip_s = ip.to_string();
     let Some(mut cmd) = crate::platform::sys::tailscale_command() else { return ip_s };
-    let Ok(out) = cmd.args(["status", "--json"]).output() else { return ip_s };
-    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return ip_s };
+    let Some(out) = output_within(cmd.args(["status", "--json"]), Duration::from_secs(3)) else { return ip_s };
+    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&out) else { return ip_s };
     let peers = j["Peer"].as_object().into_iter().flat_map(|m| m.values());
     for n in peers {
         let has = n["TailscaleIPs"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&ip_s)));
@@ -178,7 +198,7 @@ fn esc(s: &str) -> String {
     o
 }
 
-/// 상태 파일을 1초마다 기록하는 스레드.
+/// 상태 파일을 기록하는 스레드. (대시보드는 5초, 0.6.0 까지는 4초 넘게 갱신이 없으면 호스트가 꺼진 것으로 본다)
 pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: String) {
     std::thread::Builder::new()
         .name("status".into())
@@ -189,43 +209,41 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
             let tmp = path.with_extension("json.tmp");
             let pid = std::process::id();
             let started = now_ms();
-            // (세션 포인터, 프레임 수, 바이트 수, 시각) — 초당 프레임/대역폭 계산용
-            let mut prev: Option<(usize, u64, u64, Instant)> = None;
-            let mut tick = 0u32;
+            let mut rate = Rate::default();
+            // macOS: 로그 크기 관리 (10분마다)
+            #[cfg(target_os = "macos")]
+            let mut trimmed: Option<Instant> = None;
             loop {
-                tick = tick.wrapping_add(1);
-                // macOS: 로그 크기 관리 (10분마다)
                 #[cfg(target_os = "macos")]
-                if tick % 600 == 1 {
+                if trimmed.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                    trimmed = Some(Instant::now());
                     if let Some(d) = hub.state_dir.get() {
                         crate::platform::sys::trim_log(d);
                     }
                 }
-                let active = hub.active.lock().unwrap().clone();
-                if active.is_some() {
-                    hub.mark_live(true);
-                }
+                let active = {
+                    // 잠근 채로 표시한다: 방금 끝난 연결의 표시를 되살리지 않도록
+                    let a = hub.active.lock().unwrap();
+                    if a.is_some() {
+                        hub.mark_live(true);
+                    }
+                    a.clone()
+                };
                 let client_busy = hub.local_client_busy();
                 let active_json = match &active {
                     Some(s) => {
-                        let key = Arc::as_ptr(s) as usize;
-                        let f = s.frames.load(Ordering::Relaxed);
-                        let b = s.bytes.load(Ordering::Relaxed);
-                        let now = Instant::now();
-                        let (fps, kbps) = match prev {
-                            Some((k, pf, pb, pt)) if k == key => {
-                                let dt = now.duration_since(pt).as_secs_f64().max(0.001);
-                                ((f - pf) as f64 / dt, (b - pb) as f64 * 8.0 / 1000.0 / dt)
-                            }
-                            _ => (0.0, 0.0),
-                        };
-                        prev = Some((key, f, b, now));
+                        let (fps, kbps) = rate.update(
+                            s.since_ms.load(Ordering::Relaxed),
+                            s.frames.load(Ordering::Relaxed),
+                            s.bytes.load(Ordering::Relaxed),
+                            Instant::now(),
+                        );
                         let (w, h) = *s.size.lock().unwrap();
                         let rtt = *s.rtt_ms.lock().unwrap();
                         format!(
                             "{{\"addr\":\"{}\",\"since\":{},\"rtt\":{:.1},\"fps\":{:.1},\"kbps\":{:.0},\"w\":{},\"h\":{}}}",
                             s.peer.ip(),
-                            s.since_ms,
+                            s.since_ms.load(Ordering::Relaxed),
                             rtt,
                             fps,
                             kbps,
@@ -233,10 +251,7 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
                             h
                         )
                     }
-                    None => {
-                        prev = None;
-                        "null".to_string()
-                    }
+                    None => "null".to_string(),
                 };
                 let waiting: Vec<String> =
                     hub.waiting.lock().unwrap().iter().map(|p| format!("\"{}\"", p.ip())).collect();
@@ -268,10 +283,36 @@ pub fn spawn_status_writer(hub: Arc<Hub>, path: PathBuf, port: u16, host_name: S
                 if std::fs::write(&tmp, json).is_ok() {
                     let _ = std::fs::rename(&tmp, &path);
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                hub.wait_change(Duration::from_secs(if active.is_some() { 1 } else { 2 }));
             }
         })
         .expect("status thread");
+}
+
+/// 초당 프레임 수와 전송량(kbps) 계산
+#[derive(Default)]
+struct Rate {
+    /// (세션 시작 시각, 프레임 수, 바이트 수, 잰 시각)
+    prev: Option<(u64, u64, u64, Instant)>,
+    last: (f64, f64),
+}
+
+impl Rate {
+    fn update(&mut self, session: u64, frames: u64, bytes: u64, now: Instant) -> (f64, f64) {
+        match self.prev {
+            Some((s, pf, pb, pt)) if s == session => {
+                let dt = now.saturating_duration_since(pt).as_secs_f64();
+                if dt < 0.5 {
+                    return self.last; // 상태가 바뀌어 바로 다시 쓰는 중: 너무 짧은 시간으로 나누면 값이 튄다
+                }
+                let (f, b) = (frames.saturating_sub(pf) as f64, bytes.saturating_sub(pb) as f64);
+                self.last = (f / dt, b * 8.0 / 1000.0 / dt);
+            }
+            _ => self.last = (0.0, 0.0),
+        }
+        self.prev = Some((session, frames, bytes, now));
+        self.last
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +325,30 @@ mod tests {
 
     fn granted(c: Claim) -> bool {
         matches!(c, Claim::Granted(_))
+    }
+
+    #[test]
+    fn rate_per_second() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut r = Rate::default();
+        assert_eq!(r.update(1, 100, 1000, at(0)), (0.0, 0.0)); // 처음에는 알 수 없음
+        assert_eq!(r.update(1, 160, 126_000, at(1000)), (60.0, 1000.0));
+        assert_eq!(r.update(1, 161, 126_100, at(1010)), (60.0, 1000.0)); // 너무 짧으면 이전 값
+        assert_eq!(r.update(1, 190, 126_000, at(2000)), (30.0, 0.0));
+        assert_eq!(r.update(2, 5, 10, at(3000)), (0.0, 0.0)); // 새 연결은 처음부터
+    }
+
+    #[test]
+    fn status_is_rewritten_at_once_on_change() {
+        let hub = Arc::new(Hub::default());
+        hub.event("on", "시험".into());
+        let t = Instant::now();
+        hub.wait_change(Duration::from_secs(5)); // 이미 바뀌었으면 기다리지 않는다
+        assert!(t.elapsed() < Duration::from_secs(1));
+        let t = Instant::now();
+        hub.wait_change(Duration::from_millis(50)); // 바뀐 것이 없으면 정해진 시간만
+        assert!(t.elapsed() >= Duration::from_millis(45));
     }
 
     #[test]

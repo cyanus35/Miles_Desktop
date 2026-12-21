@@ -84,7 +84,7 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
             cap = None;
             pcm.clear();
             if gate.end() == Step::End {
-                sh.send_audio(end());
+                sh.send_audio(end(), true);
             }
             std::thread::sleep(Duration::from_millis(100));
             continue;
@@ -118,7 +118,7 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
             cap = None;
             pcm.clear();
             if gate.end() == Step::End {
-                sh.send_audio(end());
+                sh.send_audio(end(), true);
             }
             retry_at = Instant::now() + Duration::from_millis(200);
             continue;
@@ -128,7 +128,7 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
         } else if last_data.elapsed() > NO_DATA {
             pcm.clear();
             if gate.end() == Step::End {
-                sh.send_audio(end());
+                sh.send_audio(end(), true);
             }
         }
         let mut used = 0;
@@ -136,9 +136,9 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
             used += PACKET_SAMPLES;
             match gate.packet(packet) {
                 Step::Skip => {}
-                Step::End => sh.send_audio(end()),
+                Step::End => sh.send_audio(end(), true),
                 Step::Send => match enc.encode(packet) {
-                    Ok(data) => sh.send_audio(HostMsg::Audio { data: data.to_vec() }.encode()),
+                    Ok(data) => sh.send_audio(HostMsg::Audio { data: data.to_vec() }.encode(), false),
                     Err(e) => log!("{e}"),
                 },
             }

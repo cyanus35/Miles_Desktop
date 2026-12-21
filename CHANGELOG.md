@@ -1,5 +1,33 @@
 # 변경 내역 / Changelog
 
+## 0.6.1
+
+새 기능은 없고, 0.6.0을 쓰면서 불편했던 점들을 고쳤습니다.
+
+- 윈도우에서 다른 기기에 연결했을 때, 키보드로 누른 키가 넘어가지 않고 원격 창의 단축키도 듣지 않던 문제를 고쳤습니다. 오른쪽 Shift와 Num Lock, 화상 키보드나 키를 바꿔 주는 프로그램으로 누른 키도 제대로 전달됩니다.
+- 화면이 더 부드럽게 움직입니다. 영상이나 스크롤처럼 화면이 계속 바뀔 때, 보내는 쪽과 보는 쪽 모두 CPU를 훨씬 덜 씁니다.
+- 모니터가 꺼져 있는 윈도우 PC에 연결하면 화면이 나오지 않을 때가 있었습니다. 이제 연결하면 모니터를 깨웁니다.
+- 다시 연결되거나 모니터를 바꾼 직후에 클릭하면 엉뚱한 곳이 눌리던 문제와, 연결이 끊긴 뒤 마우스 포인터가 계속 보이지 않던 문제를 고쳤습니다.
+- 다른 프로그램이 클립보드를 쓰고 있을 때 복사한 글이 넘어가지 않던 문제를 고쳤습니다.
+- 대시보드에서 버튼을 눌러도 가끔 반응이 없거나, Tailscale이 응답하지 않으면 화면이 멈추던 문제를 고쳤습니다. 아직 연결하는 중인데 "연결됨"으로 보이지도 않습니다.
+- 윈도우에서 세로로 돌려 쓰는 모니터도 똑바로 보입니다.
+- 윈도우 설치 버전에서 공유 프로그램이 뜻하지 않게 꺼지면 잠시 뒤 스스로 다시 켜집니다. 메모장에서 다른 인코딩으로 저장한 설정 파일도 읽습니다.
+- 맥을 공유할 때 키를 누르고 있는 동안의 반복 입력과 포인터 모양을 바로잡았습니다.
+- 0.5와 0.6.0 버전과도 그대로 연결됩니다.
+
+No new features this time, just fixes for things that got in the way in 0.6.0.
+
+- Windows: fixed keys and shortcuts not doing anything in the remote window. Right Shift, Num Lock, the on-screen keyboard and key remapping tools now work too.
+- Smoother picture, and both devices use much less CPU while the screen keeps changing.
+- Connecting to a Windows PC whose monitor was off could leave you without a picture. It now wakes the monitor up.
+- Clicks no longer land in the wrong place right after reconnecting or switching monitors, and the pointer no longer stays hidden after a lost connection.
+- Copied text no longer gets lost when another program is using the clipboard at that moment.
+- Dashboard: buttons always respond, it keeps updating even when Tailscale doesn't answer, and it no longer says "connected" while still connecting.
+- Windows: monitors turned to portrait are shown upright.
+- Windows: the sharing program from the installer starts again by itself if it ever stops unexpectedly. Settings files saved in another text encoding work too.
+- Mac: fixed key repeat and the pointer shape when sharing a Mac.
+- Still connects to 0.5 and 0.6.0.
+
 ## 0.6.0
 
 - 이제 소리도 함께 들립니다. 상대 기기에서 영상이나 음악을 틀면 지금 쓰고 있는 기기에서 바로 들을 수 있습니다. 윈도우와 맥 모두 되고, 맥의 소리를 보내려면 macOS 13 이상이어야 합니다.
