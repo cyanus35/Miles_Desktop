@@ -5,6 +5,9 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::msg_send;
 use objc2_foundation::NSString;
 
+use miles_common::clip::{Clip, Clipboard};
+use miles_common::proto::to_unix_newlines;
+
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSPasteboardTypeString: &'static NSString;
@@ -19,33 +22,39 @@ fn general_pasteboard() -> Option<Retained<AnyObject>> {
     unsafe { msg_send![cls, generalPasteboard] }
 }
 
-/// 클립보드 변경 카운터 (내용이 바뀔 때마다 증가).
-pub fn pasteboard_change_count() -> isize {
-    autoreleasepool(|_| match general_pasteboard() {
-        Some(pb) => unsafe { msg_send![&pb, changeCount] },
-        None => -1,
-    })
-}
+/// 이 Mac 의 클립보드
+pub struct Pasteboard;
 
-pub fn pasteboard_text() -> Option<String> {
-    autoreleasepool(|_| {
-        let pb = general_pasteboard()?;
-        let s: Option<Retained<NSString>> = unsafe { msg_send![&pb, stringForType: NSPasteboardTypeString] };
-        s.map(|s| s.to_string())
-    })
-}
+impl Clipboard for Pasteboard {
+    fn seq(&mut self) -> i64 {
+        autoreleasepool(|_| match general_pasteboard() {
+            Some(pb) => {
+                let n: isize = unsafe { msg_send![&pb, changeCount] };
+                n as i64
+            }
+            None => -1,
+        })
+    }
 
-/// 텍스트를 클립보드에 넣고, 넣은 뒤의 변경 카운터를 반환.
-pub fn set_pasteboard_text(text: &str) -> isize {
-    autoreleasepool(|_| {
-        let Some(pb) = general_pasteboard() else { return -1 };
-        let ns = NSString::from_str(text);
-        unsafe {
-            let _: isize = msg_send![&pb, clearContents];
-            let _: Bool = msg_send![&pb, setString: &*ns, forType: NSPasteboardTypeString];
-            msg_send![&pb, changeCount]
-        }
-    })
+    fn read(&mut self) -> Clip {
+        autoreleasepool(|_| {
+            let Some(pb) = general_pasteboard() else { return Clip::Other };
+            let s: Option<Retained<NSString>> = unsafe { msg_send![&pb, stringForType: NSPasteboardTypeString] };
+            s.map_or(Clip::Other, |s| Clip::Text(to_unix_newlines(&s.to_string())))
+        })
+    }
+
+    fn write(&mut self, text: &str) -> bool {
+        autoreleasepool(|_| {
+            let Some(pb) = general_pasteboard() else { return false };
+            let ns = NSString::from_str(&to_unix_newlines(text));
+            unsafe {
+                let _: isize = msg_send![&pb, clearContents];
+                let ok: Bool = msg_send![&pb, setString: &*ns, forType: NSPasteboardTypeString];
+                ok.as_bool()
+            }
+        })
+    }
 }
 
 /// 현재 Caps Lock 이 켜져 있는지 (NSEventModifierFlagCapsLock = 1 << 16).

@@ -788,6 +788,15 @@ footer .sp { flex: 1; }
   let keyTarget = null;      // 키 입력 대상 { host, name }
 
   // ── 도우미 ─────────────────────────────
+  // 내용이 바뀐 곳만 다시 그린다. 1초마다 모두 새로 그리면 누르고 있던 버튼이 바뀌어 클릭이 먹지 않을 수 있다
+  function setHtml(el, html) {
+    if (el.rdHtml === html) return;
+    el.rdHtml = html;
+    el.innerHTML = html;
+  }
+  function setText(el, text) {
+    if (el.textContent !== String(text)) el.textContent = text;
+  }
   const devices = () => (S && S.tailscale && S.tailscale.devices) || [];
   const byIp = (ip) => devices().find((d) => d.ip === ip) || null;
   function nameOf(ip) {
@@ -907,9 +916,9 @@ footer .sp { flex: 1; }
     }
     $('pill').className = 'pill ' + pill[0];
     $('pillLed').className = 'led ' + (pending ? 'busy' : pill[0]);
-    $('pillText').textContent = pill[1];
-    $('stTitle').textContent = title;
-    $('stSub').innerHTML = sub;
+    setText($('pillText'), pill[1]);
+    setText($('stTitle'), title);
+    setHtml($('stSub'), sub);
     const sw = $('powerSw');
     const swOn = pending ? pending.want === 'on' : on;
     sw.className = 'switch' + (swOn ? ' on' : '') + (pending ? ' busy' : '');
@@ -934,7 +943,7 @@ footer .sp { flex: 1; }
       const d = byIp(a.addr);
       const conn = d ? (d.direct ? t('conn.direct') : (d.relay ? t('conn.relay', { r: d.relay }) : '')) : '';
       const mbps = (a.kbps || 0) / 1000;
-      body.innerHTML = `
+      setHtml(body, `
         <div class="who">
           <div class="who-ic">${icon(osIcon(d && d.os))}</div>
           <div style="min-width:0">
@@ -949,23 +958,23 @@ footer .sp { flex: 1; }
           <div class="metric"><div class="k">${esc(t('m.res'))}</div><div class="v" style="font-size:18px">${a.w && a.h ? `${a.w}×${a.h}` : '-'}</div></div>
         </div>
         <div class="spark"><span class="lbl">${esc(t('spark'))}</span>${spark()}</div>
-        ${waiting.length ? `<div class="queue">${esc(t('queue'))} ${waiting.map((ip) => `<span class="tag">${esc(nameOf(ip))}</span>`).join('')}</div>` : ''}`;
+        ${waiting.length ? `<div class="queue">${esc(t('queue'))} ${waiting.map((ip) => `<span class="tag">${esc(nameOf(ip))}</span>`).join('')}</div>` : ''}`);
       return;
     }
     hist = []; histKey = null;
     if (st === 'ready') {
-      body.innerHTML = `<div class="idle"><b>${esc(t('idle.none'))}</b><span>${waiting.length ? th('idle.preparing', { names: waiting.map(nameOf).join(', ') }) : th('idle.one')}</span>
+      setHtml(body, `<div class="idle"><b>${esc(t('idle.none'))}</b><span>${waiting.length ? th('idle.preparing', { names: waiting.map(nameOf).join(', ') }) : th('idle.one')}</span>
         <div class="steps">
           <div class="step"><i>1</i><div>${th('step1')}</div></div>
           <div class="step"><i>2</i><div>${th('step2', { name: selfName() })}</div></div>
           <div class="step"><i>3</i><div>${th('step3')}</div></div>
-        </div></div>`;
+        </div></div>`);
     } else if (st === 'unsupported') {
-      body.innerHTML = `<div class="idle"><b>${esc(t('unsup.title'))}</b><span>${th('unsup.body')}</span></div>`;
+      setHtml(body, `<div class="idle"><b>${esc(t('unsup.title'))}</b><span>${th('unsup.body')}</span></div>`);
     } else if (st === 'off' || st === 'stopped') {
-      body.innerHTML = `<div class="idle"><b>${esc(t('offIdle.title'))}</b><span>${th('offIdle.body')}</span></div>`;
+      setHtml(body, `<div class="idle"><b>${esc(t('offIdle.title'))}</b><span>${th('offIdle.body')}</span></div>`);
     } else {
-      body.innerHTML = `<div class="idle"><b>${esc(t('errIdle.title'))}</b><span>${esc(hostText(S.host && S.host.note) || t('errIdle.log'))}</span></div>`;
+      setHtml(body, `<div class="idle"><b>${esc(t('errIdle.title'))}</b><span>${esc(hostText(S.host && S.host.note) || t('errIdle.log'))}</span></div>`);
     }
   }
 
@@ -990,12 +999,12 @@ footer .sp { flex: 1; }
 
   function renderInfo(st) {
     const ts = S.tailscale || {};
-    $('selfName').textContent = selfName();
-    $('ipVal').textContent = ts.selfIp || '-';
-    $('portVal').textContent = (S.host && S.host.port) || S.port || '-';
+    setText($('selfName'), selfName());
+    setText($('ipVal'), ts.selfIp || '-');
+    setText($('portVal'), (S.host && S.host.port) || S.port || '-');
     const k = S.key || '';
-    $('keyVal').textContent = !k ? t('key.none') : (keyShown ? k : k.replace(/[A-Za-z0-9]/g, '•'));
-    $('keyEye').innerHTML = icon(keyShown ? 'eye-off' : 'eye');
+    setText($('keyVal'), !k ? t('key.none') : (keyShown ? k : k.replace(/[A-Za-z0-9]/g, '•')));
+    setHtml($('keyEye'), icon(keyShown ? 'eye-off' : 'eye'));
     $('keyEye').title = t(keyShown ? 'info.hideKey' : 'info.showKey');
     $('infoCard').style.opacity = st === 'unsupported' ? '.5' : '';
     $('openFolder').style.display = S.os === 'windows' ? '' : 'none';
@@ -1021,9 +1030,9 @@ footer .sp { flex: 1; }
   }
   function renderEvents(el, list, map, text, emptyText) {
     const evs = list.slice().reverse().slice(0, 30);
-    if (!evs.length) { el.innerHTML = `<div class="empty">${esc(emptyText)}</div>`; return; }
-    el.innerHTML = evs.map((e) => `<div class="ev"><i class="led ${map[e.k] || ''}"></i>
-      <div class="ev-m">${prettyEvent(text(e))}<div class="ev-t">${esc(ago(e.t, S.now))}</div></div></div>`).join('');
+    if (!evs.length) { setHtml(el, `<div class="empty">${esc(emptyText)}</div>`); return; }
+    setHtml(el, evs.map((e) => `<div class="ev"><i class="led ${map[e.k] || ''}"></i>
+      <div class="ev-m">${prettyEvent(text(e))}<div class="ev-t">${esc(ago(e.t, S.now))}</div></div></div>`).join(''));
   }
 
   // 연결 창 상태 글: 연결 창 로그의 한국어 줄("원격 화면 1920x1080 (모니터 1/1)")을 지금 언어로
@@ -1046,7 +1055,7 @@ footer .sp { flex: 1; }
     for (const h in opening) if (opening[h] < now || viewerFor(h)) delete opening[h];
     const ds = devices().slice().sort((a, b) => b.online - a.online || (a.name || '').localeCompare(b.name || ''));
     const online = ds.filter((d) => d.online).length;
-    $('devCount').textContent = ds.length ? t('devCount', { on: online, all: ds.length }) : '';
+    setText($('devCount'), ds.length ? t('devCount', { on: online, all: ds.length }) : '');
     const ips = new Set(ds.map((d) => d.ip));
     const extra = ((S.client && S.client.saved) || []).filter((s) => !ips.has(s.host));
     let html = '';
@@ -1062,20 +1071,23 @@ footer .sp { flex: 1; }
     if (extra.length) {
       html += `<div class="section-label">${esc(t('saved.label'))}</div>` + extra.map((s) => deviceRow({ host: s.host, name: s.name || s.host, os: '', online: null, sub: s.host })).join('');
     }
-    $('devList').innerHTML = html;
+    setHtml($('devList'), html);
 
     const vs = (S.client && S.client.viewers) || [];
-    $('viewerList').innerHTML = vs.length ? vs.map((v) => {
+    html = vs.length ? vs.map((v) => {
       const led = { connected: 'on', waiting: 'busy', retrying: 'off', connecting: 'busy' }[v.state] || 'busy';
       return `<div class="row">
         <div class="ic">${icon(osIcon((byIp(v.host) || {}).os))}</div>
         <div class="main"><div class="name"><span class="n">${esc(v.name)}</span></div>
-          <div class="sub"><i class="led ${led}"></i><span>${esc(viewerText(v))}</span><span class="t">· ${esc(dur(S.now - v.since))}</span></div></div>
+          <div class="sub"><i class="led ${led}"></i><span>${esc(viewerText(v))}</span><span class="t" data-since="${v.since}"></span></div></div>
         <div class="acts"><button class="btn danger sm" data-close="${v.id}">${esc(t('btn.disconnect'))}</button></div></div>`;
     }).join('') : `<div class="empty">${th('viewers.empty')}</div>`;
     if (S.client && S.client.clientInstalled === false) {
-      $('viewerList').innerHTML += `<div class="empty" style="color:var(--red)">${th('client.missing')}</div>`;
+      html += `<div class="empty" style="color:var(--red)">${th('client.missing')}</div>`;
     }
+    setHtml($('viewerList'), html);
+    // 1초마다 바뀌는 연결 시간은 글자만 바꾼다
+    $('viewerList').querySelectorAll('[data-since]').forEach((el) => setText(el, `· ${dur(S.now - el.dataset.since)}`));
     renderEvents($('clientEvents'), (S.client && S.client.events) || [], CLIENT_EV, clientText, t('clientEv.empty'));
   }
 
@@ -1085,7 +1097,7 @@ footer .sp { flex: 1; }
     const busy = opening[d.host];
     const led = d.online === null ? '' : (d.online ? 'on' : 'off');
     let btn;
-    if (open) btn = `<button class="btn ghost sm" disabled>${esc(t('v.connected'))}</button>`;
+    if (open) btn = `<button class="btn ghost sm" disabled>${esc(t({ connected: 'v.connected', waiting: 'v.waiting' }[open.state] || 'v.connecting'))}</button>`;
     else if (busy) btn = `<button class="btn ghost sm" disabled>${esc(t('btn.opening'))}</button>`;
     else btn = `<button class="btn primary sm" data-connect="${esc(d.host)}" data-name="${esc(d.name)}"${d.online === false || S.hostLive ? ' disabled' : ''}>${esc(t('btn.connect'))}</button>`;
     return `<div class="row${d.online === false ? ' dim' : ''}">
@@ -1134,9 +1146,9 @@ footer .sp { flex: 1; }
     const c = { Running: 'on', Stopped: 'off', NeedsLogin: 'off', Starting: 'busy', Missing: 'off' }[ts.state] || '';
     $('tsLed').className = 'led ' + c;
     const known = ['Running', 'Stopped', 'NeedsLogin', 'Starting', 'Missing'].includes(ts.state);
-    $('tsText').innerHTML = `Tailscale <b>${esc(t(known ? 'ts.' + ts.state : 'ts.unknown'))}</b>`;
-    $('footInfo').textContent = [selfName(), ts.selfIp].filter(Boolean).join(' · ');
-    $('ver').textContent = S.panelVersion || '-';
+    setHtml($('tsText'), `Tailscale <b>${esc(t(known ? 'ts.' + ts.state : 'ts.unknown'))}</b>`);
+    setText($('footInfo'), [selfName(), ts.selfIp].filter(Boolean).join(' · '));
+    setText($('ver'), S.panelVersion || '-');
     if (!tab) {
       let saved = null;
       try { saved = localStorage.getItem('rd.tab'); } catch (e) {}

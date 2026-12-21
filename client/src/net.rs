@@ -222,6 +222,8 @@ fn net_main(
         if let VideoSink::Soft(dec) = &mut sink {
             dec.reset();
         }
+        #[cfg(soft)]
+        let mut key_request: Option<Instant> = None;
 
         let reason = loop {
             let raw = match reader.recv() {
@@ -246,7 +248,11 @@ fn net_main(
                             Ok(true) => NetEvent::SoftFrame { width, height },
                             Ok(false) => continue,
                             Err(()) => {
-                                let _ = wtx.send(ClientMsg::RequestKeyframe.encode());
+                                // 키프레임이 오는 동안 도착하는 프레임마다 다시 요청하지 않는다
+                                if key_request.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+                                    key_request = Some(Instant::now());
+                                    let _ = wtx.send(ClientMsg::RequestKeyframe.encode());
+                                }
                                 continue;
                             }
                         }

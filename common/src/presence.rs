@@ -42,11 +42,12 @@ pub fn default_state_dir() -> PathBuf {
 }
 
 fn fresh(p: &Path) -> bool {
-    std::fs::metadata(p)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok().or(Some(Duration::ZERO)))
-        .is_some_and(|age| age < FRESH)
+    std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| is_fresh(t, SystemTime::now()))
+}
+
+/// 표시 파일의 시각이 지금과 가까운지. 시계가 뒤로 맞춰지면 낡은 파일이 미래 시각으로 보일 수 있으므로 양쪽 다 본다
+fn is_fresh(t: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(t).unwrap_or_else(|e| e.duration()) < FRESH
 }
 
 fn touch(p: &Path) {
@@ -131,6 +132,16 @@ impl Drop for ClientBeacon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_and_future_marks_are_ignored() {
+        let now = SystemTime::now();
+        assert!(is_fresh(now, now));
+        assert!(is_fresh(now - Duration::from_secs(1), now));
+        assert!(is_fresh(now + Duration::from_secs(1), now)); // 파일 시스템 시각이 조금 앞설 수 있다
+        assert!(!is_fresh(now - Duration::from_secs(10), now));
+        assert!(!is_fresh(now + Duration::from_secs(3600), now)); // 시계가 한 시간 뒤로 맞춰짐
+    }
 
     #[test]
     fn host_and_client_marks() {

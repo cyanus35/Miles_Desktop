@@ -72,6 +72,12 @@ impl Mapping {
     }
 }
 
+/// 포인터가 마지막으로 옮겨 놓은 자리를 벗어났는지 (그 기기 앞의 사람이나 다른 프로그램이 움직임).
+/// 좌표를 바꾸면서 생기는 한 픽셀 차이는 넘어간다
+pub fn pointer_moved_away(put: (i32, i32), now: (i32, i32)) -> bool {
+    (put.0 - now.0).abs() > 1 || (put.1 - now.1).abs() > 1
+}
+
 /// 마우스 커서 모양 (RGBA, 가로 우선).
 pub struct CursorImage {
     pub width: u32,
@@ -142,6 +148,14 @@ mod tests {
         let m = Mapping { scale: 2, monitor: mon, virt: mon };
         assert_eq!(m.to_desktop(0, 0), (-1919, 1));
         assert_eq!(m.to_desktop(959, 539), (-1, 1079));
+    }
+
+    #[test]
+    fn pointer_position_check() {
+        assert!(!pointer_moved_away((100, 200), (100, 200)));
+        assert!(!pointer_moved_away((100, 200), (101, 199)));
+        assert!(pointer_moved_away((100, 200), (102, 200)));
+        assert!(pointer_moved_away((-1919, 5), (-1919, 0)));
     }
 
     #[test]

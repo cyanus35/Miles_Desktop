@@ -106,15 +106,28 @@ try {
     Write-Host "예전 버전 파일 일부를 지우지 못했습니다 (나중에 직접 지워도 됩니다): $($_.Exception.Message)" -ForegroundColor Yellow
 }
 
+# 실행 중인 호스트를 먼저 멈춘다 (아래에서 바꾸는 실행용 .cmd 를 cmd 가 읽고 있지 않도록)
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Get-Process Miles_Desktop_Host -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process Miles_Desktop_Host -ErrorAction SilentlyContinue | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
 # 작업 스케줄러: 현재 사용자 로그인 시, 가장 높은 권한으로
 if ($Visible) {
     $action = New-ScheduledTaskAction -Execute $exe -WorkingDirectory $dir
 } else {
     $runner = Join-Path $dir 'Miles_Desktop_Host-hidden.cmd'
     # 시작할 때 로그가 4MB 를 넘으면 .old.log 로 넘긴다 (로그가 끝없이 커지지 않도록)
+    # 비정상 종료되면 10초 뒤에 다시 시작한다 (작업 스케줄러의 '실패하면 다시 시작'은 이 경우에 동작하지 않는다)
+    #   0 = 스스로 끝남, 1 = 설정 오류 또는 작업 관리자·설치 프로그램이 끝냄, -1 = PowerShell 이 끝냄: 다시 시작하지 않음
     $cmd = "@echo off`r`ncd /d `"%~dp0`"`r`n" +
         "for %%F in (`"%~dp0Miles_Desktop_Host.log`") do if %%~zF GTR 4000000 move /y `"%%~fF`" `"%~dp0Miles_Desktop_Host.old.log`" >nul`r`n" +
-        "`"%~dp0Miles_Desktop_Host.exe`" >> `"%~dp0Miles_Desktop_Host.log`" 2>&1`r`n"
+        "`"%~dp0Miles_Desktop_Host.exe`" >> `"%~dp0Miles_Desktop_Host.log`" 2>&1`r`n" +
+        "set rc=%ERRORLEVEL%`r`n" +
+        "for %%C in (0 1 -1) do if %rc% EQU %%C exit /b %rc%`r`n" +
+        "echo Miles_Desktop_Host stopped unexpectedly (%rc%). Starting it again in 10 seconds. >> `"%~dp0Miles_Desktop_Host.log`"`r`n" +
+        "ping -n 11 127.0.0.1 >nul`r`n" +
+        "`"%~f0`"`r`n"
     [IO.File]::WriteAllText($runner, $cmd, [Text.Encoding]::ASCII)
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless cmd.exe /c `"$runner`"" -WorkingDirectory $dir
 }
@@ -160,9 +173,6 @@ if ($NoSleep) {
 }
 
 # 지금 바로 시작
-Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-Get-Process Miles_Desktop_Host -ErrorAction SilentlyContinue | Stop-Process -Force
-Get-Process Miles_Desktop_Host -ErrorAction SilentlyContinue | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName $TaskName
 Write-Host ''
 Write-Host '지금 실행했습니다. 접속 키는 Miles_Desktop_Host.conf 의 key 값입니다:' -ForegroundColor Cyan

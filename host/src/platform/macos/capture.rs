@@ -379,10 +379,11 @@ struct CursorWatcher {
 impl CursorWatcher {
     /// 현재 시스템 커서(다른 앱의 I-빔, 손가락 등 포함)를 RGBA 로
     fn poll(&mut self) -> Option<CursorImage> {
-        if Instant::now() < self.next || self.failed > 20 {
+        if Instant::now() < self.next {
             return None;
         }
-        self.next = Instant::now() + Duration::from_millis(60);
+        // 계속 읽지 못하면 가끔만 다시 해 본다
+        self.next = Instant::now() + Duration::from_millis(if self.failed > 20 { 1000 } else { 60 });
         let img = autoreleasepool(|_| unsafe { current_cursor(self.scale) });
         if img.is_none() {
             self.failed += 1;

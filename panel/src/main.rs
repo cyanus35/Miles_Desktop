@@ -2,7 +2,7 @@
 //!
 //! 한 프로그램에서 두 가지를 한다.
 //! - 이 기기 공유하기(호스트): Miles_Desktop_Host 를 켜고 끄고, 지금 어떤 기기가 제어 중인지 보여준다.
-//!   호스트가 1초마다 쓰는 상태 파일(host-status.json)과 '꺼짐' 표시 파일(host-disabled)로 주고받는다.
+//!   호스트가 1~2초마다 쓰는 상태 파일(host-status.json)과 '꺼짐' 표시 파일(host-disabled)로 주고받는다.
 //! - 다른 기기에 연결하기(클라이언트): Tailscale 기기 목록에서 골라 연결 창(Miles_Desktop_Client)을 연다.
 //!   접속 키는 기기별로 저장할 수 있다(상태 폴더의 devices.json, 나만 읽을 수 있는 위치).
 //!
@@ -17,9 +17,10 @@ mod sys;
 #[cfg(not(any(windows, target_os = "macos")))]
 compile_error!("Miles Desktop 대시보드는 Windows 와 macOS 만 지원합니다.");
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::io::{Read, Seek, SeekFrom};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -27,6 +28,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use miles_common::config::{read_text, Config};
+use miles_common::proc::output_within;
 use serde_json::{json, Value};
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
@@ -129,30 +132,11 @@ fn now_ms() -> u64 {
 
 // ── 이 기기 공유하기 (호스트) ──────────────────────────
 
+/// 호스트 설정의 접속 키와 포트 (호스트와 같은 방법으로 읽는다)
 fn read_conf(p: &Path) -> (String, u16) {
-    let mut key = String::new();
-    let mut port = 47800u16;
-    if let Ok(s) = std::fs::read_to_string(p) {
-        for line in s.lines() {
-            let line = line.trim();
-            if line.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                let v = v.trim().trim_matches('"');
-                match k.trim() {
-                    "key" => key = v.to_string(),
-                    "listen" => {
-                        if let Some(p) = v.rsplit(':').next().and_then(|p| p.parse().ok()) {
-                            port = p;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    (key, port)
+    let conf = Config::load(p).unwrap_or_default();
+    let port = conf.str("listen").and_then(|l| l.rsplit(':').next()?.parse().ok());
+    (conf.string_or("key", ""), port.unwrap_or(miles_common::DEFAULT_PORT))
 }
 
 fn host_status(paths: &Paths) -> (Value, bool) {
@@ -160,8 +144,8 @@ fn host_status(paths: &Paths) -> (Value, bool) {
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .unwrap_or(Value::Null);
-    // 호스트는 1초마다 기록한다: 4초 넘게 갱신이 없으면 실행 중이 아님
-    let fresh = v["updated"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) < 4000);
+    // 호스트는 늦어도 2초마다 기록한다: 5초 넘게 갱신이 없으면 실행 중이 아님
+    let fresh = v["updated"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) < 5000);
     (if fresh { v } else { Value::Null }, fresh)
 }
 
@@ -182,11 +166,11 @@ fn tailscale() -> Value {
     let Some(mut cmd) = sys::tailscale_command() else {
         return json!({ "state": "Missing", "devices": [] });
     };
-    let Ok(out) = cmd.args(["status", "--json"]).output() else {
+    let Some(out) = output_within(cmd.args(["status", "--json"]), Duration::from_secs(10)) else {
         return json!({ "state": "Unknown", "devices": [] });
     };
     // tailscale 출력은 UTF-8 (기기 이름에 한글이 있을 수 있음)
-    let Ok(j) = serde_json::from_slice::<Value>(&out.stdout) else {
+    let Ok(j) = serde_json::from_slice::<Value>(&out) else {
         return json!({ "state": "Stopped", "devices": [] });
     };
     let ipv4 = |n: &Value| -> String {
@@ -253,7 +237,7 @@ fn legacy_client_conf() -> Option<Saved> {
         let base = PathBuf::from(std::env::var_os("HOME")?).join(".config");
         [base.join("miles_desktop").join("client.conf"), base.join("remotedesk").join("client.conf")]
     };
-    let text = candidates.iter().find_map(|p| std::fs::read_to_string(p).ok())?;
+    let text = candidates.iter().find_map(|p| read_text(p).ok())?;
     let get = |name: &str| {
         text.lines().find_map(|l| {
             let (k, v) = l.split_once('=')?;
@@ -295,10 +279,28 @@ fn load_saved(paths: &Paths) -> Vec<Saved> {
 fn store_saved(paths: &Paths, list: &[Saved]) {
     let v: Vec<Value> = list.iter().map(|s| json!({ "host": s.host, "name": s.name, "key": s.key })).collect();
     let _ = std::fs::create_dir_all(&paths.state_dir);
-    let p = paths.devices();
-    if std::fs::write(&p, serde_json::to_vec_pretty(&v).unwrap_or_default()).is_ok() {
-        sys::restrict_file(&p);
+    let _ = write_private(&paths.devices(), &serde_json::to_vec_pretty(&v).unwrap_or_default());
+}
+
+/// 나만 읽을 수 있는 파일로 쓴다. 다 쓴 다음 한 번에 바꾸므로, 중간에 꺼져도 예전 내용이 남는다
+fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = p.with_extension("tmp");
+    let mut f = File::create(&tmp)?;
+    sys::restrict_file(&tmp);
+    f.write_all(data)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, p)
+}
+
+/// 연결 창 로그를 새 파일로 만든다. 대시보드를 다시 열면 번호가 1부터 다시 시작하는데,
+/// 그 전에 열어 둔 연결 창이 같은 이름의 파일에 계속 쓰고 있을 수 있다
+fn new_log(p: &Path) -> std::io::Result<File> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    let _ = std::fs::remove_file(p);
+    File::create(p)
 }
 
 /// 열려 있는 연결 창
@@ -364,10 +366,6 @@ impl Client {
             return Err(json!({ "code": "noClient", "path": exe.display().to_string() }));
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let log_path = self.paths.viewer_log(id);
-        if let Some(dir) = log_path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         let mut cmd = Command::new(&exe);
         // 접속 키는 명령줄이 아니라 환경 변수로 넘긴다 (다른 프로그램의 프로세스 목록에 보이지 않도록)
         cmd.args(["--host", host, "--name", &name, "--exit-on-fatal", "--lang", load_lang(&self.paths), "--state-dir"])
@@ -375,7 +373,7 @@ impl Client {
             .env("MILES_KEY", &key)
             .current_dir(&self.paths.host_dir)
             .stdin(Stdio::null());
-        if let Ok(f) = std::fs::File::create(&log_path) {
+        if let Ok(f) = new_log(&self.paths.viewer_log(id)) {
             if let Ok(f2) = f.try_clone() {
                 cmd.stdout(f2);
             }
@@ -449,7 +447,7 @@ impl Client {
 
 /// 로그 파일의 마지막 줄들 (시간 표시 "[  1.234] " 는 뗀다)
 fn tail_lines(p: &Path) -> Vec<String> {
-    let Ok(mut f) = std::fs::File::open(p) else { return Vec::new() };
+    let Ok(mut f) = File::open(p) else { return Vec::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let _ = f.seek(SeekFrom::Start(len.saturating_sub(4096)));
     let mut buf = Vec::new();
@@ -513,29 +511,94 @@ fn snapshot(paths: &Paths, client: &Client, ts: &Value) -> String {
 /// 대시보드 창이 최소화되어 있으면 true: 상태 갱신을 늦춰 CPU 를 아낀다
 static MINIMIZED: AtomicBool = AtomicBool::new(false);
 
+/// Tailscale 상태를 4초마다 (최소화 중에는 12초마다) 따로 확인한다.
+/// 명령이 늦거나 멈춰도 화면 갱신은 계속되도록 섞지 않는다. 돌려주는 것: (결과, 바로 확인하라는 요청)
+fn spawn_tailscale_watcher() -> (mpsc::Receiver<Value>, mpsc::Sender<()>) {
+    let (out, results) = mpsc::channel();
+    let (refresh, requests) = mpsc::channel::<()>();
+    std::thread::spawn(move || loop {
+        if out.send(tailscale()).is_err() {
+            return;
+        }
+        let wait = Duration::from_secs(if MINIMIZED.load(Ordering::Relaxed) { 12 } else { 4 });
+        match requests.recv_timeout(wait) {
+            Ok(()) => while requests.try_recv().is_ok() {}, // 몰린 요청은 한 번만 처리
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    });
+    (results, refresh)
+}
+
 fn spawn_poller(client: Arc<Client>, proxy: EventLoopProxy<UserEvent>, wake: mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         let paths = Paths::new();
-        let mut ts = json!({ "state": "Unknown", "devices": [] });
-        let mut tick = 0u32;
+        let (results, refresh) = spawn_tailscale_watcher();
+        // 처음에는 결과를 잠깐 기다린다 (화면이 '확인 불가' 로 시작하지 않도록)
+        let mut ts = results
+            .recv_timeout(Duration::from_millis(1500))
+            .unwrap_or_else(|_| json!({ "state": "Unknown", "devices": [] }));
         loop {
-            // 최소화 중에는 3초마다, Tailscale 기기 목록은 12초마다만 (창을 다시 열면 바로 갱신)
-            let hidden = MINIMIZED.load(Ordering::Relaxed);
-            if tick % 4 == 0 {
-                ts = tailscale();
+            while let Ok(v) = results.try_recv() {
+                ts = v;
             }
-            tick = tick.wrapping_add(1);
             if proxy.send_event(UserEvent::State(snapshot(&paths, &client, &ts))).is_err() {
                 return;
             }
-            let wait = Duration::from_millis(if hidden { 3000 } else { 1000 });
+            // 최소화 중에는 3초마다만 (창을 다시 열면 바로 갱신)
+            let wait = Duration::from_millis(if MINIMIZED.load(Ordering::Relaxed) { 3000 } else { 1000 });
             match wake.recv_timeout(wait) {
-                Ok(()) => tick = 0, // 화면 요청: 기기 목록까지 바로 갱신
+                Ok(()) => drop(refresh.send(())), // 화면 요청: 기기 목록도 바로 확인
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
     });
+}
+
+/// 화면(WebView)이 멈췄는지 감시한다. WebView2 는 드물게(주로 처음 실행할 때) 멈추거나 비정상 종료된다.
+/// 시간이 아니라 답이 없는 갱신을 센다: 절전에서 깨어났거나, 관리자 권한 창 때문에 대시보드가
+/// 기다리고 있던 시간은 화면 탓이 아니다.
+#[derive(Default)]
+struct Watchdog {
+    /// 답을 받지 못한 갱신 수
+    unanswered: u32,
+    /// 지금 화면이 답한 횟수
+    answers: u32,
+    /// 잇달아 다시 만든 횟수
+    rebuilds: u32,
+    last: Option<Instant>,
+}
+
+impl Watchdog {
+    /// 화면이 답함
+    fn answered(&mut self) {
+        self.unanswered = 0;
+        self.answers += 1;
+        if self.answers >= 30 {
+            self.rebuilds = 0; // 한동안 잘 움직였으면 다음에 멈췄을 때 처음부터 다시 시도한다
+        }
+    }
+
+    /// 화면에 갱신을 보냄. 화면을 다시 만들어야 하면 true
+    fn sent(&mut self, now: Instant, minimized: bool) -> bool {
+        if minimized {
+            self.unanswered = 0;
+            return false;
+        }
+        if self.last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(500)) {
+            return false; // 밀려 있다가 한꺼번에 온 갱신은 한 번으로 센다
+        }
+        self.last = Some(now);
+        self.unanswered += 1;
+        if self.unanswered <= 8 || self.rebuilds >= 5 {
+            return false;
+        }
+        self.unanswered = 0;
+        self.answers = 0;
+        self.rebuilds += 1;
+        true
+    }
 }
 
 // ── 창 ──────────────────────────────────────────
@@ -547,13 +610,13 @@ fn build_webview(
     ctx: &mut WebContext,
     client: Arc<Client>,
     wake_tx: mpsc::Sender<()>,
-    beat: Rc<Cell<Instant>>,
-    notice: Rc<std::cell::RefCell<Vec<Value>>>,
+    watchdog: Rc<RefCell<Watchdog>>,
+    notice: Rc<RefCell<Vec<Value>>>,
 ) -> wry::Result<WebView> {
     let paths = Paths::new();
     let win = window.clone();
     let ipc_handler = move |req: wry::http::Request<String>| {
-        beat.set(Instant::now());
+        watchdog.borrow_mut().answered();
         let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
         let s = |k: &str| msg[k].as_str().unwrap_or("").to_string();
         match msg["cmd"].as_str().unwrap_or("") {
@@ -639,21 +702,19 @@ fn main() {
         next_id: AtomicU32::new(1),
     });
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
-    let beat = Rc::new(Cell::new(Instant::now()));
-    let notice = Rc::new(std::cell::RefCell::new(Vec::<Value>::new()));
+    let watchdog = Rc::new(RefCell::new(Watchdog::default()));
+    let notice = Rc::new(RefCell::new(Vec::<Value>::new()));
 
     // WebView 데이터 폴더: 설치 폴더는 쓰기 불가라 사용자 폴더에
     let mut ctx = WebContext::new(Some(paths.state_dir.join("webview")));
     let build = {
-        let (window, client, beat, notice) = (window.clone(), client.clone(), beat.clone(), notice.clone());
+        let (window, client, watchdog, notice) = (window.clone(), client.clone(), watchdog.clone(), notice.clone());
         let wake_tx = wake_tx.clone();
         move |ctx: &mut WebContext| {
-            build_webview(&window, ctx, client.clone(), wake_tx.clone(), beat.clone(), notice.clone())
+            build_webview(&window, ctx, client.clone(), wake_tx.clone(), watchdog.clone(), notice.clone())
         }
     };
     let mut webview = Some(build(&mut ctx).expect("화면(WebView)을 시작할 수 없습니다"));
-    let mut built_at = Instant::now();
-    let mut rebuilds = 0u32;
     window.set_visible(true);
     window.set_focus();
 
@@ -663,23 +724,18 @@ fn main() {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(UserEvent::State(s)) => {
-                MINIMIZED.store(window.is_minimized(), Ordering::Relaxed);
+                let minimized = window.is_minimized();
+                MINIMIZED.store(minimized, Ordering::Relaxed);
                 if let Some(w) = &webview {
                     let _ = w.evaluate_script(&format!("window.rdUpdate && window.rdUpdate({s})"));
                     for n in notice.borrow_mut().drain(..) {
                         let _ = w.evaluate_script(&format!("window.rdNotice && window.rdNotice({n})"));
                     }
                 }
-                // 감시: WebView2 가 멈추거나 비정상 종료되면(처음 실행 때 드물게) 화면을 다시 만든다
-                let stalled = beat.get().elapsed() > Duration::from_secs(8)
-                    && built_at.elapsed() > Duration::from_secs(8)
-                    && !window.is_minimized();
-                if stalled && rebuilds < 5 {
-                    rebuilds += 1;
+                let stalled = watchdog.borrow_mut().sent(Instant::now(), minimized);
+                if stalled {
                     webview = None;
                     webview = build(&mut ctx).ok();
-                    built_at = Instant::now();
-                    beat.set(Instant::now());
                 }
             }
             Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
@@ -716,6 +772,81 @@ mod tests {
         std::fs::write(dir.join("ui-lang"), "klingon").unwrap();
         assert_eq!(load_lang(&paths), "ko");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("miles-panel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_the_host_settings_like_the_host() {
+        let dir = test_dir("conf");
+        let p = dir.join("host.conf");
+        assert_eq!(read_conf(&p), (String::new(), miles_common::DEFAULT_PORT)); // 파일이 없음
+        std::fs::write(&p, "# key = \"OLD\"\nlisten = \"0.0.0.0:5000\"\nkey = \"AB-12\"  # 내 키\n").unwrap();
+        assert_eq!(read_conf(&p), ("AB-12".into(), 5000));
+        // 메모장에서 '유니코드(UTF-16)' 로 저장한 설정
+        let utf16: Vec<u8> =
+            [0xFEFF].into_iter().chain("key = \"AB-12\"\r\n".encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&p, utf16).unwrap();
+        assert_eq!(read_conf(&p), ("AB-12".into(), miles_common::DEFAULT_PORT));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_devices_are_replaced_at_once() {
+        let dir = test_dir("devices");
+        let paths = Paths { host_dir: dir.clone(), state_dir: dir.clone() };
+        let one = |h: &str| Saved { host: h.into(), name: "기기".into(), key: "K".into() };
+        store_saved(&paths, &[one("10.0.0.1")]);
+        store_saved(&paths, &[one("10.0.0.1"), one("10.0.0.2")]);
+        let hosts: Vec<String> = load_saved(&paths).into_iter().map(|s| s.host).collect();
+        assert_eq!(hosts, ["10.0.0.1", "10.0.0.2"]);
+        // 임시 파일(접속 키가 들어 있음)이 남지 않는다
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_window_from_before_does_not_write_into_the_new_log() {
+        let dir = test_dir("log");
+        let p = dir.join("viewers").join("viewer-1.log");
+        let mut before = new_log(&p).unwrap(); // 대시보드를 닫아도 열려 있는 연결 창
+        let mut now = new_log(&p).unwrap();
+        writeln!(before, "[  1.000] 원격 화면 1920x1080 (모니터 1/1)").unwrap();
+        writeln!(now, "[  0.100] 호스트: 대기").unwrap();
+        writeln!(before, "[  2.000] 연결 끊김").unwrap();
+        assert_eq!(tail_lines(&p), ["호스트: 대기"]);
+        drop((before, now));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn watchdog_counts_updates_without_an_answer() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut w = Watchdog::default();
+        // 절전에서 깨어남: 시간이 많이 지났어도 화면이 답하면 그대로 둔다
+        assert!(!w.sent(at(0), false));
+        assert!(!w.sent(at(3_600_000), false));
+        w.answered();
+        // 대시보드가 멈춰 있는 동안 밀린 갱신 30개가 한꺼번에 옴
+        let t0 = 3_700_000;
+        assert!((0..30).all(|i| !w.sent(at(t0 + i), false)));
+        w.answered();
+        // 최소화 중에는 보지 않는다
+        assert!((0..30).all(|i| !w.sent(at(t0 + 10_000 + i * 1000), true)));
+        // 정말 멈춤: 1초마다 보낸 갱신 8번에 답이 없으면 9번째에 다시 만든다. 잇달아 다섯 번까지만
+        let t0 = 4_000_000;
+        let rebuilt: Vec<u64> = (0..100).filter(|i| w.sent(at(t0 + i * 1000), false)).collect();
+        assert_eq!(rebuilt, [8, 17, 26, 35, 44]);
+        // 한동안 잘 움직인 뒤에는 다시 만들 수 있다
+        (0..30).for_each(|_| w.answered());
+        let t0 = 5_000_000;
+        assert_eq!((0..100).filter(|i| w.sent(at(t0 + i * 1000), false)).count(), 5);
     }
 
     #[test]

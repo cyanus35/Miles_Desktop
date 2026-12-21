@@ -1,5 +1,7 @@
 //! macOS 시스템 기능: 권한 확인(화면 기록, 손쉬운 사용), 절전 방지(caffeinate), 상태 폴더 등.
 
+use std::net::TcpListener;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
@@ -82,6 +84,24 @@ pub fn default_state_dir() -> PathBuf {
 /// 기본 설정 파일: 상태 폴더 (앱 번들 안에는 쓰지 않는다)
 pub fn default_config_path() -> PathBuf {
     default_state_dir().join("Miles_Desktop_Host.conf")
+}
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+extern "C" {
+    fn poll(fds: *mut PollFd, count: u32, timeout_ms: i32) -> i32;
+}
+
+/// 새 접속이 올 때까지 최대 `timeout_ms` 동안 잠든다. 접속이 왔으면 true (오류일 때도: 이유는 accept 가 알려 준다)
+pub fn wait_incoming(l: &TcpListener, timeout_ms: i32) -> bool {
+    const POLLIN: i16 = 1;
+    let mut p = PollFd { fd: l.as_raw_fd(), events: POLLIN, revents: 0 };
+    unsafe { poll(&mut p, 1, timeout_ms) != 0 }
 }
 
 /// 상태 폴더의 잠금 파일로 중복 실행을 막는다 (잠금은 프로세스가 끝날 때까지 유지)

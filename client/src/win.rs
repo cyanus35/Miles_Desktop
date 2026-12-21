@@ -10,16 +10,18 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, SetWindowsHookExW, TranslateMessage,
-    HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use miles_common::log;
+use miles_common::winclip::WinClipboard;
+use miles_common::{log, INPUT_MARK};
 
 use crate::net::NetEvent;
 
@@ -39,13 +41,20 @@ static PROXY: OnceLock<Mutex<EventLoopProxy<NetEvent>>> = OnceLock::new();
 static HELD: Mutex<[bool; 256]> = Mutex::new([false; 256]);
 
 const VK_PASS_THROUGH: [u32; 3] = [0x14, 0x90, 0x91]; // Caps / Num / Scroll Lock
+/// 키가 아니라 글자를 통째로 넣는 입력 (이모지 창, 음성 입력 등)
+const VK_PACKET: u32 = 0xE7;
+
+/// 원격으로 보낼 키인지. 화상 키보드나 키 바꾸기 프로그램이 넣은 키는 사용자의 입력이므로 보낸다.
+/// 이 컴퓨터를 원격 제어하는 Miles Desktop 호스트가 넣은 키만 보내지 않는다
+fn sendable(k: &KBDLLHOOKSTRUCT) -> bool {
+    k.dwExtraInfo != INPUT_MARK && k.vkCode != VK_PACKET
+}
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && ACTIVE.load(Ordering::Relaxed) {
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let injected = k.flags.0 & LLKHF_INJECTED.0 != 0;
         let ours = unsafe { GetForegroundWindow() }.0 as isize == WINDOW.load(Ordering::Relaxed);
-        if !injected && ours {
+        if ours && sendable(k) {
             let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let vk = (k.vkCode & 0xFF) as usize;
             let mut held = HELD.lock().unwrap();
@@ -80,6 +89,8 @@ pub fn start_key_hook(proxy: EventLoopProxy<NetEvent>, window: &Window) {
         return;
     }
     let spawned = std::thread::Builder::new().name("key-hook".into()).spawn(|| unsafe {
+        // 훅이 늦으면 이 컴퓨터의 모든 키 입력이 늦어진다
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let hmod = GetModuleHandleW(None).ok().map(|h| HINSTANCE(h.0));
         if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0) {
             log!("키보드 훅 설치 실패 (Win 키 등이 원격으로 가지 않습니다): {e}");
@@ -120,16 +131,29 @@ pub fn caps_lock_on() -> bool {
     unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 }
 }
 
-pub fn clipboard_seq() -> isize {
-    miles_common::winclip::sequence_number() as isize
+pub fn clipboard(hwnd: isize) -> WinClipboard {
+    WinClipboard(HWND(hwnd as *mut _))
 }
 
-pub fn clipboard_text(hwnd: isize) -> Option<String> {
-    miles_common::winclip::get_text(HWND(hwnd as *mut _)).map(|t| miles_common::proto::to_unix_newlines(&t))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::LLKHF_INJECTED;
 
-/// 클립보드에 넣고 새 변경 번호를 돌려준다
-pub fn set_clipboard_text(hwnd: isize, text: &str) -> isize {
-    miles_common::winclip::set_text(HWND(hwnd as *mut _), &miles_common::proto::to_windows_newlines(text));
-    clipboard_seq()
+    #[test]
+    fn only_keys_of_the_host_stay_here() {
+        let key = |vk: u32, injected: bool, extra: usize| {
+            sendable(&KBDLLHOOKSTRUCT {
+                vkCode: vk,
+                scanCode: 0x1E,
+                flags: if injected { LLKHF_INJECTED } else { Default::default() },
+                time: 0,
+                dwExtraInfo: extra,
+            })
+        };
+        assert!(key(0x41, false, 0)); // 진짜 키보드
+        assert!(key(0x41, true, 0)); // 화상 키보드, 키 바꾸기 프로그램
+        assert!(!key(0x41, true, INPUT_MARK)); // Miles Desktop 호스트가 넣은 키
+        assert!(!key(VK_PACKET, true, 0)); // 글자를 통째로 넣는 입력
+    }
 }

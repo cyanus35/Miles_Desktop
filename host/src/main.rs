@@ -33,7 +33,7 @@ mod app {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use miles_common::config::Config;
+    use miles_common::config::{read_text, Config};
     use miles_common::log;
     use miles_common::secure::{self, HandshakeError};
 
@@ -93,7 +93,7 @@ ctrl_as_command = false
     }
 
     fn write_key(path: &Path, key: &str) -> std::io::Result<()> {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text = read_text(path)?;
         let mut out = String::new();
         let mut replaced = false;
         for line in text.lines() {
@@ -283,8 +283,9 @@ ctrl_as_command = false
             }
         }
         if state_dir_override().is_none() && sys::already_running() {
+            // 정상 종료(0): 자동 실행이 '비정상 종료'로 보고 다시 시작하지 않게 한다
             eprintln!("Miles Desktop 호스트가 이미 실행 중입니다. (켜기/끄기는 Miles Desktop 대시보드에서)");
-            std::process::exit(1);
+            std::process::exit(0);
         }
         let flag = Arc::new(disabled_flag());
         let port = listen
@@ -343,21 +344,19 @@ ctrl_as_command = false
         // 꺼지면 포트를 닫고 현재 연결을 끊으며, 다시 켜지면 포트를 연다.
         let mut listener: Option<TcpListener> = None;
         let mut disabled: Option<bool> = None;
-        let mut last_check = Instant::now() - Duration::from_secs(1);
         let mut bind_error_logged = false;
+        let mut accept_errors = 0u32;
         loop {
-            if last_check.elapsed() >= Duration::from_millis(400) {
-                last_check = Instant::now();
-                let now = flag.exists();
-                if disabled != Some(now) {
-                    disabled = Some(now);
-                    hub.disabled.store(now, Ordering::SeqCst);
-                    if now {
-                        listener = None;
-                        hub.kick_all();
-                        hub.set_note("");
-                        hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
-                    }
+            // 새 접속이 오거나 0.4초가 지날 때마다 한 바퀴 돈다
+            let now = flag.exists();
+            if disabled != Some(now) {
+                disabled = Some(now);
+                hub.disabled.store(now, Ordering::SeqCst);
+                if now {
+                    listener = None;
+                    hub.kick_all();
+                    hub.set_note("");
+                    hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
                 }
             }
             if disabled == Some(true) {
@@ -383,15 +382,29 @@ ctrl_as_command = false
                 }
                 continue;
             };
+            if !sys::wait_incoming(l, 400) {
+                continue;
+            }
             let (stream, peer) = match l.accept() {
-                Ok(x) => x,
+                Ok(x) => {
+                    accept_errors = 0;
+                    x
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(50));
                     continue;
                 }
                 Err(e) => {
-                    log!("accept 실패: {e}");
+                    // 접속하려던 기기가 바로 끊은 경우는 다음 접속부터 괜찮다. 계속 실패하면 포트를 다시 연다
+                    accept_errors += 1;
+                    if accept_errors == 1 {
+                        log!("accept 실패: {e}");
+                    }
                     std::thread::sleep(Duration::from_millis(200));
+                    if accept_errors >= 10 {
+                        accept_errors = 0;
+                        listener = None;
+                    }
                     continue;
                 }
             };

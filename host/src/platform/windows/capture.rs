@@ -9,6 +9,7 @@ use std::mem::size_of;
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, RECT};
 
+use super::turn::Turn;
 use crate::types::{CaptureError, Dirty, FrameEvent, IRect};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
@@ -101,8 +102,12 @@ pub struct Capturer {
     dup: IDXGIOutputDuplication,
     latest: Option<ID3D11Texture2D>,
     staging: Option<ID3D11Texture2D>,
+    /// 보이는 크기 (세로로 돌린 모니터는 돌린 뒤의 크기)
     pub width: u32,
     pub height: u32,
+    /// 세로로 돌려 쓰는 모니터면 돌리는 방향과, 돌린 그림을 담는 곳
+    turn: Turn,
+    turned: Vec<u8>,
     full_dirty: bool,
     dirty: Vec<IRect>,
     move_buf: Vec<DXGI_OUTDUPL_MOVE_RECT>,
@@ -138,14 +143,21 @@ impl Capturer {
         let ctx = ctx.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
         let dup = unsafe { m.output.DuplicateOutput(&device)? };
         let desc = unsafe { dup.GetDesc() };
+        let turn = Turn::new(desc.Rotation);
+        let (width, height) = match turn {
+            Turn::None => (desc.ModeDesc.Width, desc.ModeDesc.Height),
+            _ => (m.rect.width().max(0) as u32, m.rect.height().max(0) as u32),
+        };
         Ok(Capturer {
             _device: device,
             ctx,
             dup,
             latest: None,
             staging: None,
-            width: desc.ModeDesc.Width,
-            height: desc.ModeDesc.Height,
+            width,
+            height,
+            turn,
+            turned: Vec::new(),
             full_dirty: true,
             dirty: Vec::new(),
             move_buf: Vec::new(),
@@ -271,11 +283,19 @@ impl Capturer {
         }
         self.latest = latest;
         self.staging = staging;
-        self.width = sd.Width;
-        self.height = sd.Height;
+        let shown = (self.width, self.height);
+        if (sd.Width, sd.Height) == shown && self.turn.size(sd.Width, sd.Height) != shown {
+            self.turn = Turn::None; // 이미 보이는 방향으로 왔다
+        }
+        (self.width, self.height) = self.turn.size(sd.Width, sd.Height);
         self.full_dirty = true;
         self.dirty.clear();
         Ok(())
+    }
+
+    /// 받은 그림의 크기 (돌리기 전)
+    fn source_size(&self) -> (u32, u32) {
+        self.turn.size(self.width, self.height)
     }
 
     fn collect_dirty(&mut self, total: u32) -> windows::core::Result<()> {
@@ -298,9 +318,9 @@ impl Capturer {
             )?;
         }
         let n_moves = used as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>();
-        for mv in &self.move_buf[..n_moves] {
-            self.dirty.push(irect(mv.DestinationRect));
-        }
+        let (sw, sh) = self.source_size();
+        let turn = self.turn;
+        self.dirty.extend(self.move_buf[..n_moves].iter().map(|m| turn.to_shown(irect(m.DestinationRect), sw, sh)));
         self.rect_buf.resize(total / size_of::<RECT>() + 1, RECT::default());
         let mut used = 0u32;
         unsafe {
@@ -311,7 +331,7 @@ impl Capturer {
             )?;
         }
         let n_rects = used as usize / size_of::<RECT>();
-        self.dirty.extend(self.rect_buf[..n_rects].iter().map(|r| irect(*r)));
+        self.dirty.extend(self.rect_buf[..n_rects].iter().map(|r| turn.to_shown(irect(*r), sw, sh)));
         if self.dirty.len() > 96 {
             self.full_dirty = true;
             self.dirty.clear();
@@ -319,7 +339,7 @@ impl Capturer {
         Ok(())
     }
 
-    /// 지정한 영역(원본 픽셀 좌표)만 GPU→CPU로 복사한 뒤 매핑된 BGRA 이미지로 `f` 호출.
+    /// 지정한 영역만 GPU→CPU로 복사한 뒤 BGRA 이미지로 `f` 호출. 영역과 이미지는 보이는 방향이다.
     pub fn readback<R>(
         &mut self,
         full: bool,
@@ -330,13 +350,15 @@ impl Capturer {
     }
 
     fn read<R>(&mut self, full: bool, regions: &[IRect], f: impl FnOnce(&[u8], usize) -> R) -> windows::core::Result<R> {
+        let (sw, sh) = self.source_size();
+        let (turn, width, height) = (self.turn, self.width, self.height);
         let latest = self.latest.as_ref().expect("latest texture");
         let staging = self.staging.as_ref().expect("staging texture");
         unsafe {
             if full {
                 self.ctx.CopyResource(staging, latest);
             } else {
-                for r in regions {
+                for r in regions.iter().map(|r| turn.to_source(*r, sw, sh)) {
                     let b = D3D11_BOX {
                         left: r.left as u32,
                         top: r.top as u32,
@@ -351,8 +373,17 @@ impl Capturer {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let pitch = mapped.RowPitch as usize;
-            let data = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * self.height as usize);
-            let r = f(data, pitch);
+            let data = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * sh as usize);
+            let r = if turn == Turn::None {
+                f(data, pitch)
+            } else {
+                let whole = [IRect { left: 0, top: 0, right: width as i32, bottom: height as i32 }];
+                self.turned.resize((width * height * 4) as usize, 0);
+                for r in if full { &whole } else { regions } {
+                    turn.copy(data, pitch, sw, sh, &mut self.turned, *r);
+                }
+                f(&self.turned, width as usize * 4)
+            };
             self.ctx.Unmap(staging, 0);
             Ok(r)
         }

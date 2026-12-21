@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::mem::size_of;
 
+use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
@@ -13,17 +14,40 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN,
     MOUSEEVENTF_XUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_CAPITAL,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use miles_common::proto::button;
+use miles_common::INPUT_MARK;
 
-use crate::types::Mapping;
+use crate::types::{pointer_moved_away, Mapping};
 
 #[derive(Default)]
 pub struct Injector {
     keys: HashSet<(u16, bool)>,
     vks: HashSet<u16>,
     buttons: [bool; 5],
-    last_pos: Option<(i32, i32)>,
+    pos: Option<Pos>,
+}
+
+/// 기기가 포인터를 놓은 자리
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Pos {
+    /// 데스크톱 픽셀 좌표
+    px: (i32, i32),
+    /// SendInput 이 쓰는 0..65535 좌표
+    norm: (i32, i32),
+}
+
+impl Pos {
+    fn input(&self) -> INPUT {
+        mouse_input(self.norm.0, self.norm.1, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
+    }
+
+    /// 그 뒤로 다른 누군가가 포인터를 움직였는지
+    fn left(&self) -> bool {
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p) }.is_ok() && pointer_moved_away(self.px, (p.x, p.y))
+    }
 }
 
 fn send(inputs: &[INPUT]) {
@@ -43,7 +67,7 @@ fn key_input(scancode: u16, extended: bool, up: bool) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: scancode, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: scancode, dwFlags: flags, time: 0, dwExtraInfo: INPUT_MARK },
         },
     }
 }
@@ -61,14 +85,16 @@ fn vk_input(vk: u16, up: bool) -> INPUT {
     }
     INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: INPUT_MARK },
+        },
     }
 }
 
 fn mouse_input(dx: i32, dy: i32, data: u32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: data, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: data, dwFlags: flags, time: 0, dwExtraInfo: INPUT_MARK } },
     }
 }
 
@@ -100,12 +126,17 @@ impl Injector {
     }
 
     pub fn mouse_move(&mut self, map: &Mapping, x: u16, y: u16) {
-        let (nx, ny) = map.normalize(x, y);
-        if self.last_pos == Some((nx, ny)) {
+        let pos = Pos { px: map.to_desktop(x, y), norm: map.normalize(x, y) };
+        if self.pos == Some(pos) && !pos.left() {
             return;
         }
-        self.last_pos = Some((nx, ny));
-        send(&[mouse_input(nx, ny, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)]);
+        self.pos = Some(pos);
+        send(&[pos.input()]);
+    }
+
+    /// 버튼과 휠은 위치 없이 온다. 그사이 포인터가 다른 곳으로 옮겨졌으면 먼저 기기가 놓은 자리로 되돌린다
+    fn put_back(&self) -> Vec<INPUT> {
+        self.pos.filter(Pos::left).iter().map(Pos::input).collect()
     }
 
     pub fn mouse_button(&mut self, b: u8, down: bool) {
@@ -123,20 +154,23 @@ impl Injector {
             _ => return,
         };
         self.buttons[b as usize] = down;
-        send(&[mouse_input(0, 0, data, flags)]);
+        let mut inputs = self.put_back();
+        inputs.push(mouse_input(0, 0, data, flags));
+        send(&inputs);
     }
 
     pub fn wheel(&mut self, dx: i32, dy: i32) {
-        let mut inputs = Vec::with_capacity(2);
+        if (dx, dy) == (0, 0) {
+            return;
+        }
+        let mut inputs = self.put_back();
         if dy != 0 {
             inputs.push(mouse_input(0, 0, dy as u32, MOUSEEVENTF_WHEEL));
         }
         if dx != 0 {
             inputs.push(mouse_input(0, 0, dx as u32, MOUSEEVENTF_HWHEEL));
         }
-        if !inputs.is_empty() {
-            send(&inputs);
-        }
+        send(&inputs);
     }
 
     /// 눌려 있는 모든 키와 버튼을 뗀다.
