@@ -116,7 +116,8 @@ impl std::fmt::Display for CaptureError {
 /// 캡처에서 받은 변화.
 #[derive(Default)]
 pub struct FrameEvent {
-    pub image_updated: bool,
+    /// 지난번에 가져간 뒤로 화면이 바뀐 횟수 (0 = 그대로)
+    pub updates: u32,
     /// (모니터 기준 x, y, 보임 여부)
     pub pointer: Option<(i32, i32, bool)>,
     /// 커서 모양이 바뀌었으면 새 모양

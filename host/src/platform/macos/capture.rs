@@ -184,8 +184,9 @@ impl Drop for Picture {
 
 #[derive(Default)]
 struct State {
-    /// 새로 받아서 아직 가져가지 않은 그림
+    /// 새로 받아서 아직 가져가지 않은 그림과, 그동안 받은 장수
     latest: Option<Picture>,
+    updates: u32,
     /// 그림을 하나라도 받았음
     started: bool,
     stopped: Option<String>,
@@ -236,6 +237,7 @@ impl Shared {
         if changed || !st.started {
             st.started = true;
             st.latest = Some(unsafe { Picture::retain(pb) });
+            st.updates += 1;
             drop(st);
             self.cv.notify_all();
         }
@@ -659,7 +661,7 @@ impl Capturer {
                 return Err(CaptureError::AccessLost);
             }
             ev.shape = ev.shape.take().or_else(|| self.cursor.poll());
-            let latest = {
+            let (latest, updates) = {
                 let mut st = self.shared.state.lock().unwrap();
                 if let Some(why) = st.stopped.take() {
                     return Err(CaptureError::Other(format!("캡처 중단: {why}")));
@@ -671,7 +673,7 @@ impl Capturer {
                         st = self.shared.cv.wait_timeout(st, wait).unwrap().0;
                     }
                 }
-                st.latest.take()
+                (st.latest.take(), std::mem::take(&mut st.updates))
             };
             if let Some(picture) = latest {
                 if picture.size() != self.size {
@@ -679,9 +681,9 @@ impl Capturer {
                 }
                 self.latest = Some(picture);
                 self.changed = true;
-                ev.image_updated = true;
+                ev.updates = updates;
             }
-            if ev.image_updated || ev.shape.is_some() || ev.pointer.is_some() {
+            if ev.updates > 0 || ev.shape.is_some() || ev.pointer.is_some() {
                 return Ok(Some(ev));
             }
             if Instant::now() >= deadline {

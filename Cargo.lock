@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "miles-client"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embed-resource",
  "miles-common",
@@ -1633,7 +1633,7 @@ dependencies = [
 
 [[package]]
 name = "miles-common"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "miles-host"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "block2 0.6.2",
  "miles-common",
@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "miles-panel"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "embed-resource",
  "miles-common",

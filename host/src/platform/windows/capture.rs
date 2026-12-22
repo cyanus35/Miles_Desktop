@@ -287,7 +287,7 @@ impl Capturer {
                 self.ensure_textures(&tex)?;
                 unsafe { self.ctx.CopyResource(self.latest.as_ref().unwrap(), &tex) };
                 self.collect_dirty(info.TotalMetadataBufferSize)?;
-                ev.image_updated = true;
+                ev.updates = info.AccumulatedFrames.max(1);
             }
         }
         if info.LastMouseUpdateTime != 0 {

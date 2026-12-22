@@ -25,7 +25,7 @@ use crate::platform::capture::{self, Capturer, Monitor, ANY_SIZE};
 use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
-use crate::rate::Bitrate;
+use crate::rate::{Bitrate, Stalls};
 use crate::report::Report;
 use crate::size::{Downscale, Want};
 use crate::types::{really_extended, CaptureError, Mapping};
@@ -51,6 +51,8 @@ impl HostSettings {
 
 /// 보내기 큐에 쌓아 둘 소리 패킷 수 (20ms 단위, 0.5초)
 const MAX_AUDIO_QUEUED: usize = 25;
+/// 회선이 아무리 멀어도 응답을 기다리지 않고 보낼 프레임 수는 이만큼까지
+const MAX_AHEAD: usize = 16;
 
 /// 세션 스레드들이 공유하는 상태.
 pub struct Shared {
@@ -84,6 +86,8 @@ pub struct Shared {
     next_monitor: AtomicBool,
     mapping: Mutex<Option<Mapping>>,
     pub(crate) rtt_ms: Mutex<f64>,
+    /// 지난번 로그 뒤로 온 응답들이 걸린 시간 (ms)
+    answers: Mutex<Vec<f64>>,
 }
 
 impl Shared {
@@ -108,6 +112,7 @@ impl Shared {
             next_monitor: AtomicBool::new(false),
             mapping: Mutex::new(None),
             rtt_ms: Mutex::new(0.0),
+            answers: Mutex::new(Vec::new()),
         })
     }
 
@@ -136,6 +141,18 @@ impl Shared {
     /// 회선에 맞춘 비트레이트 (화질을 고정하는 설정이면 None)
     fn kbps(&self) -> Option<u32> {
         self.rate.lock().unwrap().as_ref().map(Bitrate::kbps)
+    }
+
+    /// 응답을 기다리지 않고 보낼 프레임 수: 설정한 수에, 회선이 멀면 그만큼 더
+    fn max_inflight(&self, setting: usize) -> usize {
+        let ahead = self.rate.lock().unwrap().as_ref().map_or(0, Bitrate::ahead);
+        setting.max((setting + ahead).min(MAX_AHEAD))
+    }
+
+    /// 지난번에 물은 뒤로 회선이 어땠는지: 응답에 걸린 시간들(ms)과 멈춰 있던 시간
+    fn take_answers(&self) -> (Vec<f64>, Stalls) {
+        let stalls = self.rate.lock().unwrap().as_mut().map(Bitrate::take_stalls).unwrap_or_default();
+        (std::mem::take(&mut *self.answers.lock().unwrap()), stalls)
     }
 
     fn send(&self, msg: Vec<u8>) {
@@ -197,6 +214,7 @@ impl Shared {
                     let ms = now.saturating_duration_since(sent).as_secs_f64() * 1000.0;
                     let mut r = self.rtt_ms.lock().unwrap();
                     *r = if *r == 0.0 { ms } else { *r * 0.9 + ms * 0.1 };
+                    self.answers.lock().unwrap().push(ms);
                     if let Some(rate) = self.rate.lock().unwrap().as_mut() {
                         rate.acked(sent, bytes, now);
                     }
@@ -614,11 +632,10 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     /// 다듬은 프레임이 이보다 작으면 더 다듬을 것이 거의 없다 (바이트)
     const TINY: usize = 500;
     let refine_delay = Duration::from_millis(90);
-    let max_inflight = settings.max_inflight.max(1);
     let max_kbps = settings.encode.bitrate_kbps;
     let start = Instant::now();
     if settings.encode.rc != RcMode::Quality {
-        *sh.rate.lock().unwrap() = Some(Bitrate::new(max_kbps, settings.encode.fps, max_inflight));
+        *sh.rate.lock().unwrap() = Some(Bitrate::new(max_kbps, settings.encode.fps));
     }
 
     let mut target = Target { index: settings.monitor, fitted: None, changed_at: None };
@@ -688,6 +705,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
             std::thread::sleep(wait);
         }
         let now = Instant::now();
+        let max_inflight = sh.max_inflight(settings.max_inflight.max(1));
         let want = p.cap.has_image()
             && (p.cap.has_dirty() || sh.want_key.load(Ordering::Relaxed) || (refine_left > 0 && now >= refine_at));
         if want {
@@ -712,7 +730,8 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         }
         match acquired {
             Ok(Some(ev)) => {
-                if ev.image_updated {
+                if ev.updates > 0 {
+                    report.changed(ev.updates);
                     refine_left = refine_frames(sh.kbps().unwrap_or(max_kbps), max_kbps);
                     refine_at = Instant::now() + refine_delay;
                 }
@@ -813,9 +832,10 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         sh.push_inflight(seq, buf.len());
         let (w, h) = p.cap.size();
         sh.send(encode_video(seq, w as u16, h as u16, is_key, &buf));
-        report.sent(done, buf.len(), is_key, done - now);
-        if let Some(line) = report.line(done, kbps, *sh.rtt_ms.lock().unwrap()) {
-            log!("{line}");
+        report.sent(done, buf.len(), is_key, done - now, kbps);
+        if report.due(done) {
+            let (answers, stalls) = sh.take_answers();
+            log!("{}", report.line(done, answers, stalls));
         }
     }
 

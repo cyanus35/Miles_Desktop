@@ -221,6 +221,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 - **Timed out**: make sure Tailscale is running on both devices. With the portable version, Windows Firewall may be blocking it.
 - **Authentication failed**: double-check the access key. After five wrong tries in a row, connections are blocked for a minute.
 - **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt.
+- **The picture keeps freezing for a moment**: usually Wi-Fi dropping out briefly. Connecting even one of the two devices to the router with a cable helps a lot. The sharing log shows how much time was lost this way: look for `회선 멈춤` at the end of the `영상:` lines.
 - **Typing doesn't work in some windows**: those windows run as administrator. Using the installer on the shared PC fixes this.
 - **No sound**: if the window title says "Muted", press the **S** shortcut. Also check that both devices run 0.6.0 or later, and that a Mac sending sound is on macOS 13 or later.
 - **"No route to host" on a Mac**: allow Miles Desktop under **System Settings → Privacy & Security → Local Network**.
