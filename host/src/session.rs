@@ -21,7 +21,7 @@ use miles_common::secure::{Channel, SecureWriter};
 use crate::cursor::CursorCache;
 use crate::encoder::{EncodeSettings, RcMode, H264};
 use crate::hub::{Claim, Hub};
-use crate::platform::capture::{self, Capturer, Monitor, ANY_SIZE};
+use crate::platform::capture::{self, Capturer, Monitor, ANY_SIZE, PACED};
 use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
@@ -596,6 +596,14 @@ impl Pacer {
         self.next.saturating_duration_since(now)
     }
 
+    /// 다음 프레임을 보내도 되는 시각까지 잠든다
+    fn sleep(&self) {
+        let wait = self.wait(Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+    }
+
     /// `now` 에 프레임을 보냈다
     fn sent(&mut self, now: Instant) {
         // 조금 늦은 만큼은 다음 간격에서 줄이고, 한 간격 넘게 쉬었으면(정지 화면) 지금부터 새로 센다
@@ -708,10 +716,10 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         }
         let p = pipe.as_mut().unwrap();
 
-        // 지난 프레임 뒤로 최소 간격이 지날 때까지 잠든다. 그동안의 변경은 시스템이 모아 두었다가 한 번에 준다
-        let wait = pacer.wait(Instant::now());
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
+        // 지난 프레임 뒤로 최소 간격이 지날 때까지 잠든다. 그동안의 변경은 시스템이 모아 두었다가 한 번에 준다.
+        // 시스템이 간격을 맞춰서 화면을 보내 주면 오는 대로 보낸다 (잠들었다가 조금만 늦게 깨어나도 한 장을 놓친다)
+        if !PACED {
+            pacer.sleep();
         }
         let now = Instant::now();
         let want = p.cap.has_image()
@@ -830,6 +838,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
                 sh.want_key.store(true, Ordering::Relaxed);
             }
             refine_left = refine_left.max(1);
+            pacer.sleep();
             continue;
         }
         seq = seq.wrapping_add(1);

@@ -18,10 +18,21 @@ use super::ffi::*;
 extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
+    /// `psn`: 프로세스 번호의 위, 아래 32비트
+    fn TransformProcessType(psn: *const [u32; 2], state: u32) -> i32;
 }
 
-/// 프로그램 시작 시 한 번: App Nap 으로 타이머가 늦어지지 않게 한다
+/// Dock 에 나오지 않는 백그라운드 프로그램이라고 시스템에 알린다. 앱 번들 안에 있는 프로그램이라,
+/// 알리지 않으면 화면을 보내는 동안 Dock 에 같은 아이콘이 하나 더 생겨서 계속 튀어 오른다
+fn hide_from_dock() {
+    const CURRENT_PROCESS: [u32; 2] = [0, 2];
+    const UI_ELEMENT: u32 = 4;
+    unsafe { TransformProcessType(&CURRENT_PROCESS, UI_ELEMENT) };
+}
+
+/// 프로그램 시작 시 한 번: Dock 아이콘을 없애고, App Nap 으로 타이머가 늦어지지 않게 한다
 pub fn init_process() {
+    hide_from_dock();
     autoreleasepool(|_| {
         let Some(cls) = AnyClass::get(c"NSProcessInfo") else { return };
         let info: Option<Retained<AnyObject>> = unsafe { msg_send![cls, processInfo] };

@@ -103,6 +103,9 @@ pub struct PointerShape {
 /// 그림은 그대로이거나 절반으로만 줄일 수 있다 (convert.rs)
 pub const ANY_SIZE: bool = false;
 
+/// 화면은 바뀌는 대로 오므로 (고주사율 모니터면 1초에 백 번 넘게) 보내는 쪽이 간격을 맞춘다
+pub const PACED: bool = false;
+
 /// 캡처 시작. 화면은 원본 크기로 받고, 보낼 그림에 옮길 때 줄인다
 pub fn open(m: &Monitor, want: &Want) -> Result<Capturer, String> {
     let mut c = Capturer::new(m)?;

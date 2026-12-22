@@ -477,6 +477,9 @@ extern "C" {
 /// 시스템이 GPU 로 줄여 주므로 어떤 크기로든 받을 수 있다
 pub const ANY_SIZE: bool = true;
 
+/// 시스템이 설정한 장수에 맞춰 화면을 보내 준다 (minimumFrameInterval)
+pub const PACED: bool = true;
+
 /// 캡처 시작. 화면은 보낼 크기로 줄어든 채로 온다
 pub fn open(m: &Monitor, want: &Want) -> Result<Capturer, String> {
     Capturer::new(m, want)
