@@ -10,6 +10,10 @@ Use the PC in the other room from your laptop, or drive a Windows machine from y
 The same app works in both directions. You can share this device so your other devices can connect to it, or connect out to one of them.
 It only sends what you actually need: the screen and sound, keyboard, mouse and text clipboard. Keeping it to that is what keeps it light.
 
+<img src="docs/images/main-en.jpg" alt="An office PC's screen open in a window on a laptop">
+
+<sub>Using an office PC from a laptop. All pictures here were taken on virtual machines, and the device names and addresses are made up.</sub>
+
 - Runs on Windows 10/11 and macOS (Intel and Apple silicon), in any combination: Windows to Windows, Mac to Mac, or across.
 - Only the parts of the screen that change are sent, so an idle screen costs almost nothing.
 - Every connection is encrypted with an access key.
@@ -48,6 +52,9 @@ Run setup.exe and follow along. You'll be asked about two options:
 - **Do not sleep while plugged in**: keeps the PC awake while you use it remotely.
 
 The first install creates an access key. You'll find it, with a copy button, on the **Share this device** tab.
+That's also where you can see who is connected and how well the picture is getting through.
+
+<img src="docs/images/share-en.png" width="760" alt="The Share this device tab, with the connected device and the connection info">
 
 To update, just run the newer setup.exe. Your access key and settings stay put.
 To remove the app, go to **Settings → Apps → Installed apps** and uninstall Miles Desktop.
@@ -83,7 +90,9 @@ bash build-mac.sh
 ```
 
 If the Xcode command line tools are missing, macOS offers to install them. Run the same command again afterwards. If Rust is missing, the script installs it for you.
-When it's done, you'll have `~/Applications/Miles Desktop.app`, and it opens right away.
+When it's done, you'll have `~/Applications/Miles Desktop.app`, and it opens right away. It works just like it does on Windows.
+
+<img src="docs/images/mac-en.jpg" alt="Another Mac's screen open in a window on a Mac">
 
 To share your Mac, turn on the **Share this device** switch and allow the two permissions macOS asks for:
 
@@ -103,6 +112,8 @@ Rebuilding the app sometimes resets these permissions. If that happens, remove t
 1. On the **Connect to a device** tab, click **Connect** next to the device you want. If it's not in the list, enter its address at the bottom.
 2. The first time, enter the other device's access key. Save it and you won't be asked again.
 3. The remote screen opens in its own window.
+
+<img src="docs/images/connect-en.png" width="760" alt="The Connect to a device tab, with your devices and the open connection">
 
 Only one person can control a device at a time. If someone is already using it, you wait, and you're connected automatically once they're done.
 A device that's being controlled can't connect out at the same time. Two devices controlling each other would show screens inside screens forever.
@@ -176,7 +187,7 @@ Text can be copied and pasted in both directions. Text you copy locally is passe
 If the other device has a bigger screen than the one you're using, its resolution is lowered to match yours while you're connected.
 You're no longer looking at a large screen squeezed into a small one, so text is bigger and sharper. A few seconds after you disconnect, the original resolution comes back.
 
-There's nothing to turn on, as long as both devices run 0.7.0 or later. If the other screen is smaller, or has no resolution that fits, nothing changes.
+There's nothing to turn on, as long as both devices run 0.7.2 or later. If the other screen is smaller, or has no resolution that fits, nothing changes.
 Rather keep the resolution as it is? Click the gear button at the top right of the dashboard and turn off **Choose the best resolution automatically**. Turning it off on either device is enough.
 
 ### If the text looks small
