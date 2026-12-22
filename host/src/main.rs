@@ -10,15 +10,26 @@
 mod audio;
 #[cfg(windows)]
 mod bench;
+#[cfg(windows)]
 mod convert;
 mod cursor;
 mod encoder;
 mod hub;
 #[cfg(windows)]
 mod oh264;
+#[cfg(any(target_os = "macos", test))]
+mod pcm;
 mod platform;
+mod rate;
+mod report;
+mod resolution;
 mod session;
+#[cfg(any(target_os = "macos", test))]
+mod shortcut;
+mod size;
 mod types;
+#[cfg(any(target_os = "macos", test))]
+mod ways;
 
 fn main() {
     app::main();
@@ -35,12 +46,14 @@ mod app {
 
     use miles_common::config::{read_text, Config};
     use miles_common::log;
+    use miles_common::presence::default_state_dir;
     use miles_common::secure::{self, HandshakeError};
 
     use crate::encoder::{EncodeSettings, RcMode};
     use crate::hub::{self, Hub};
     use crate::platform::sys;
-    use crate::session::{self, Downscale, HostSettings};
+    use crate::session::{self, HostSettings};
+    use crate::size::Downscale;
 
     const DEFAULT_CONFIG: &str = r#"# Miles Desktop 호스트 설정
 # 수정 후 호스트를 다시 시작하면 적용됩니다.
@@ -57,15 +70,15 @@ monitor = 0
 # 최대 초당 프레임 수
 max_fps = 60
 
-# 목표 비트레이트 (kbps). 화면이 정지해 있으면 거의 0 으로 내려갑니다.
-# 회선이 느리면 8000 정도로 낮추세요.
+# 가장 높은 비트레이트 (kbps). 회선이 느리면 이보다 낮게 저절로 맞추고, 화면이 정지해 있으면 거의 0 으로 내려갑니다.
 bitrate_kbps = 20000
 
-# 화질 범위 (QP, 낮을수록 선명/용량 큼). 글자 위주 작업이면 기본값 권장
+# (윈도우에서 공유할 때) 화질 범위 (QP, 낮을수록 선명/용량 큼). 글자 위주 작업이면 기본값 권장
 qp_min = 12
 qp_max = 36
 
-# 해상도 축소: auto (4K 이상이면 1/2) | off | half
+# 보내는 그림 줄이기: auto | off | half (늘 1/2)
+# auto 는 맥이면 접속한 기기의 모니터가 보여 줄 수 있는 크기까지, 윈도우면 4K 이상일 때 1/2 로 줄입니다.
 downscale = auto
 
 # 텍스트 클립보드 동기화
@@ -77,12 +90,12 @@ audio = true
 # 소리 품질 (kbps)
 audio_kbps = 128
 
-# 응답(ACK) 대기 중 허용할 최대 프레임 수. 지연이 크면 늘리고, 끊김이 많으면 줄이세요.
+# 응답(ACK)을 기다리지 않고 보낼 프레임 수. 회선이 멀어서 응답이 늦으면 저절로 더 보내므로 그대로 두면 됩니다.
 max_inflight = 3
 
-# (macOS 호스트 전용) 접속한 기기의 Ctrl 을 Mac 의 Command 로 보냅니다 (Windows 습관대로 Ctrl+C 복사).
-# false 면 자리 그대로: Ctrl → Control, Win → Command, Alt → Option
-ctrl_as_command = false
+# (맥에서 공유할 때) 윈도우에서 접속하면 Ctrl+C 같은 단축키를 맥의 단축키(⌘C)로 바꿔서 받음.
+# false 면 자리 그대로: Ctrl → control, Win → ⌘, Alt → option
+windows_shortcuts = true
 "#;
 
     /// 패킷을 보내지 않고 라우팅 테이블로 로컬 IP 를 알아낸다.
@@ -115,13 +128,8 @@ ctrl_as_command = false
     /// 관리자 권한 없이 켜고 끌 수 있도록 사용자 상태 폴더에 둔다
     /// (Windows: %LOCALAPPDATA%\Miles_Desktop, macOS: ~/Library/Application Support/Miles_Desktop).
     /// 파일이 있으면 접속을 받지 않으며, 컴퓨터를 다시 켜도 꺼진 상태가 유지된다.
-    /// MILES_STATE_DIR 환경 변수가 있으면 그곳 (개발·시험용: 설치된 호스트와 분리)
-    fn state_dir_override() -> Option<PathBuf> {
-        std::env::var_os("MILES_STATE_DIR").map(PathBuf::from)
-    }
-
     fn disabled_flag() -> PathBuf {
-        state_dir_override().unwrap_or_else(sys::default_state_dir).join("host-disabled")
+        default_state_dir().join("host-disabled")
     }
 
     /// 진행 중인 연결(핸드셰이크·대기·세션) 수
@@ -231,7 +239,7 @@ ctrl_as_command = false
             }
         };
         #[cfg(target_os = "macos")]
-        crate::platform::input::set_ctrl_as_command(cfg.bool_or("ctrl_as_command", false));
+        crate::platform::input::set_windows_shortcuts(cfg.bool_or("windows_shortcuts", true));
         let encode = EncodeSettings {
             bitrate_kbps: cfg.u32_or("bitrate_kbps", 20_000).clamp(500, 200_000),
             fps: cfg.u32_or("max_fps", 60).clamp(5, 240),
@@ -282,7 +290,8 @@ ctrl_as_command = false
                 listen = format!("0.0.0.0:{p}");
             }
         }
-        if state_dir_override().is_none() && sys::already_running() {
+        // MILES_STATE_DIR: 개발·시험용 (설치된 호스트와 분리)
+        if std::env::var_os("MILES_STATE_DIR").is_none() && sys::already_running() {
             // 정상 종료(0): 자동 실행이 '비정상 종료'로 보고 다시 시작하지 않게 한다
             eprintln!("Miles Desktop 호스트가 이미 실행 중입니다. (켜기/끄기는 Miles Desktop 대시보드에서)");
             std::process::exit(0);
@@ -359,6 +368,7 @@ ctrl_as_command = false
                     hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
                 }
             }
+            hub.check_resolution();
             if disabled == Some(true) {
                 std::thread::sleep(Duration::from_millis(400));
                 continue;

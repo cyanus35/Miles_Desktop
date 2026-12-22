@@ -3,12 +3,16 @@
 //! Windows 에서의 테스트용이자, 맥에서 하드웨어 경로에 문제가 있을 때 쓰는 예비 경로.
 //! (맥 기본 경로는 VideoToolbox 하드웨어 디코딩 — mac/vt.rs)
 
+mod scale;
+
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use winit::window::Window;
+
+use miles_common::has_avx2;
 
 #[derive(Default)]
 pub struct SoftFrame {
@@ -101,14 +105,6 @@ struct Planes<'a> {
     w: usize,
 }
 
-/// 한 번에 많은 픽셀을 계산하는 명령(AVX2)을 이 CPU 에서 쓸 수 있는지
-fn has_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return is_x86_feature_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
-}
-
 /// BT.709 제한 범위 → RGB (호스트 convert.rs 의 역변환). `out` 은 y0 행부터.
 fn yuv_to_rgb(p: &Planes, y0: usize, y1: usize, out: &mut [u32]) {
     #[cfg(target_arch = "x86_64")]
@@ -164,14 +160,14 @@ pub struct SoftRenderer {
     surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
     window: Arc<Window>,
     slot: SharedFrame,
-    xmap: Vec<usize>,
+    scaler: scale::Scaler,
 }
 
 impl SoftRenderer {
     pub fn new(window: Arc<Window>, slot: SharedFrame) -> Result<Self, String> {
         let ctx = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = softbuffer::Surface::new(&ctx, window.clone()).map_err(|e| e.to_string())?;
-        Ok(SoftRenderer { _ctx: ctx, surface, window, slot, xmap: Vec::new() })
+        Ok(SoftRenderer { _ctx: ctx, surface, window, slot, scaler: scale::Scaler::default() })
     }
 
     pub fn redraw(&mut self) {
@@ -201,20 +197,8 @@ impl SoftRenderer {
                     buf[y * dw + ox + tw..(y + 1) * dw].fill(0);
                 }
             }
-            self.xmap.clear();
-            self.xmap.extend((0..tw).map(|x| (x * fw / tw).min(fw - 1)));
-            for y in 0..th {
-                let sy = (y * fh / th).min(fh - 1);
-                let src = &frame.pixels[sy * fw..sy * fw + fw];
-                let dst = &mut buf[(oy + y) * dw + ox..(oy + y) * dw + ox + tw];
-                if tw == fw {
-                    dst.copy_from_slice(src);
-                } else {
-                    for (d, &sx) in dst.iter_mut().zip(self.xmap.iter()) {
-                        *d = src[sx];
-                    }
-                }
-            }
+            // 크기가 같으면 그대로 복사, 다르면 창 픽셀마다 덮는 영역의 평균 (scale.rs)
+            self.scaler.draw(&frame.pixels, (fw, fh), &mut buf[oy * dw + ox..], dw, (tw, th));
         }
         drop(frame);
         let _ = buf.present();

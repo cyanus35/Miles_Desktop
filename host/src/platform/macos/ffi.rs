@@ -3,7 +3,7 @@
 //! 클라이언트(client/src/mac/vt.rs)와 같은 방식: 필요한 함수만 `extern "C"` 로 직접 선언하고
 //! Objective-C 객체는 objc2 의 `msg_send!` 로 다룬다.
 
-#![allow(non_upper_case_globals, non_snake_case, dead_code)]
+#![allow(non_upper_case_globals, non_snake_case)]
 
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr::null;
@@ -99,6 +99,8 @@ pub struct AudioStreamBasicDescription {
 }
 
 pub const kAudioFormatFlagIsFloat: u32 = 1;
+/// 채널마다 데이터가 따로 있음 (planar)
+pub const kAudioFormatFlagIsNonInterleaved: u32 = 1 << 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -124,6 +126,14 @@ unsafe impl Encode for CMSampleBufferRef {
     const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("opaqueCMSampleBuffer", &[]));
 }
 
+/// CFStringRef 인자 (`^{__CFString=}`)
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CFStringArg(pub CFStringRef);
+unsafe impl Encode for CFStringArg {
+    const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__CFString", &[]));
+}
+
 /// CGImageRef 반환값 (`^{CGImage=}`)
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -140,7 +150,9 @@ unsafe impl Encode for CGEventPtr {
     const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
 }
 
-pub const kCFStringEncodingUTF8: u32 = 0x0800_0100;
+/// kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange (NV12, 제한 범위)
+pub const NV12: u32 = u32::from_be_bytes(*b"420v");
+
 pub const kCFNumberSInt32Type: isize = 3;
 pub const kCFNumberSInt64Type: isize = 4;
 pub const kCFNumberFloat64Type: isize = 6;
@@ -149,7 +161,6 @@ pub const kCFNumberFloat64Type: isize = 6;
 extern "C" {
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
-    pub fn CFStringCreateWithCString(alloc: CFTypeRef, s: *const c_char, encoding: u32) -> CFStringRef;
     pub fn CFNumberCreate(alloc: CFTypeRef, the_type: isize, value_ptr: *const c_void) -> CFTypeRef;
     pub fn CFNumberGetValue(number: CFTypeRef, the_type: isize, value_ptr: *mut c_void) -> u8;
     pub fn CFDictionaryCreate(
@@ -177,10 +188,22 @@ extern "C" {
     pub fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
     pub fn CGDisplayIsBuiltin(display: CGDirectDisplayID) -> u32;
     pub fn CGDisplayCopyDisplayMode(display: CGDirectDisplayID) -> CFTypeRef;
+    pub fn CGDisplayCopyAllDisplayModes(display: CGDirectDisplayID, options: CFDictionaryRef) -> CFTypeRef;
+    pub fn CGDisplaySetDisplayMode(display: CGDirectDisplayID, mode: CFTypeRef, options: CFDictionaryRef) -> i32;
+    pub fn CGDisplayRotation(display: CGDirectDisplayID) -> f64;
+    pub fn CGDisplayModeGetWidth(mode: CFTypeRef) -> usize;
+    pub fn CGDisplayModeGetHeight(mode: CFTypeRef) -> usize;
+    pub fn CGDisplayModeGetRefreshRate(mode: CFTypeRef) -> f64;
+    pub fn CGDisplayModeGetIODisplayModeID(mode: CFTypeRef) -> i32;
+    pub fn CGDisplayModeIsUsableForDesktopGUI(mode: CFTypeRef) -> bool;
+    pub static kCGDisplayShowDuplicateLowResolutionModes: CFStringRef;
     pub fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     pub fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
     pub fn CGDisplayModeRelease(mode: CFTypeRef);
-    pub fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
+
+    pub fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+    pub static kCGWindowLayer: CFStringRef;
+    pub static kCGWindowOwnerPID: CFStringRef;
 
     pub fn CGPreflightScreenCaptureAccess() -> bool;
     pub fn CGRequestScreenCaptureAccess() -> bool;
@@ -216,36 +239,13 @@ extern "C" {
     ) -> CFTypeRef;
     pub fn CGContextDrawImage(ctx: CFTypeRef, rect: CGRect, image: CFTypeRef);
     pub fn CGContextRelease(ctx: CFTypeRef);
-    pub fn CGImageGetWidth(image: CFTypeRef) -> usize;
-    pub fn CGImageGetHeight(image: CFTypeRef) -> usize;
 }
 
 #[link(name = "CoreVideo", kind = "framework")]
 extern "C" {
-    pub fn CVPixelBufferLockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
-    pub fn CVPixelBufferUnlockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
-    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetHeight(pb: CVPixelBufferRef) -> usize;
-    pub fn CVPixelBufferGetPixelFormatType(pb: CVPixelBufferRef) -> u32;
-    pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetHeightOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferPoolCreatePixelBuffer(alloc: CFTypeRef, pool: CFTypeRef, out: *mut CVPixelBufferRef) -> i32;
-    pub fn CVPixelBufferCreate(
-        alloc: CFTypeRef,
-        width: usize,
-        height: usize,
-        format: u32,
-        attrs: CFDictionaryRef,
-        out: *mut CVPixelBufferRef,
-    ) -> i32;
-    pub fn CVPixelBufferRelease(pb: CVPixelBufferRef);
-    pub static kCVPixelBufferPixelFormatTypeKey: CFStringRef;
-    pub static kCVPixelBufferWidthKey: CFStringRef;
-    pub static kCVPixelBufferHeightKey: CFStringRef;
-    pub static kCVPixelBufferIOSurfacePropertiesKey: CFStringRef;
+    pub static kCVImageBufferYCbCrMatrix_ITU_R_709_2: CFStringRef;
 }
 
 #[link(name = "CoreMedia", kind = "framework")]
@@ -290,11 +290,6 @@ extern "C" {
 
 pub const RTLD_LAZY: i32 = 0x1;
 
-/// UTF-8 CFString 을 만든다 (호출자가 CFRelease)
-pub fn cfstr(s: &CStr) -> CFStringRef {
-    unsafe { CFStringCreateWithCString(null(), s.as_ptr(), kCFStringEncodingUTF8) }
-}
-
 pub fn cf_i32(v: i32) -> CFTypeRef {
     unsafe { CFNumberCreate(null(), kCFNumberSInt32Type, (&v as *const i32).cast()) }
 }
@@ -309,15 +304,6 @@ pub fn cf_number_i64(n: CFTypeRef) -> Option<i64> {
     }
     let mut v: i64 = 0;
     let ok = unsafe { CFNumberGetValue(n, kCFNumberSInt64Type, (&mut v as *mut i64).cast()) };
-    (ok != 0).then_some(v)
-}
-
-pub fn cf_number_f64(n: CFTypeRef) -> Option<f64> {
-    if n.is_null() {
-        return None;
-    }
-    let mut v: f64 = 0.0;
-    let ok = unsafe { CFNumberGetValue(n, kCFNumberFloat64Type, (&mut v as *mut f64).cast()) };
     (ok != 0).then_some(v)
 }
 

@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod capture;
 pub mod clipboard;
+pub mod display;
 pub mod input;
 mod pointer;
 pub mod sys;

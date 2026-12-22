@@ -2,7 +2,7 @@
 //!
 //! - 클라이언트는 Windows 스캔코드(set 1)를 보낸다 → macOS 가상 키코드(kVK_*)로 바꾼다
 //! - 수정 키는 자리 그대로: Ctrl → Control, Win → Command, Alt → Option
-//!   (호스트 설정 `ctrl_as_command = true` 면 Ctrl ↔ Command 를 맞바꾼다: Windows 습관대로 Ctrl+C 복사)
+//!   맥이 아닌 기기에서 접속했으면 단축키를 맥에 맞게 바꾼다: Ctrl+C → ⌘C (shortcut.rs, 호스트 설정 `windows_shortcuts`)
 //! - 눌린 수정 키 상태를 추적해 모든 이벤트에 플래그를 붙인다
 //! - 버튼을 누른 채 움직이면 Dragged 이벤트, 연속 클릭은 click state(더블클릭) 를 맞춘다
 //! - 한/영 → Control+Space (이전 입력 소스), 한자 → Option+Return
@@ -16,16 +16,18 @@ use objc2::msg_send;
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyClass, AnyObject};
 
-use miles_common::proto::button;
+use miles_common::{log, proto::button};
 
 use super::ffi::*;
+use super::sys::front_app;
+use crate::shortcut::*;
 use crate::types::{pointer_moved_away, Mapping};
 
-/// Ctrl 과 Command 맞바꾸기 (호스트 설정 ctrl_as_command)
-static CTRL_AS_COMMAND: AtomicBool = AtomicBool::new(false);
+/// 윈도우 단축키를 맥의 단축키로 바꾸기 (호스트 설정 windows_shortcuts)
+static WINDOWS_SHORTCUTS: AtomicBool = AtomicBool::new(true);
 
-pub fn set_ctrl_as_command(on: bool) {
-    CTRL_AS_COMMAND.store(on, Ordering::Relaxed);
+pub fn set_windows_shortcuts(on: bool) {
+    WINDOWS_SHORTCUTS.store(on, Ordering::Relaxed);
 }
 
 // CGEventType
@@ -58,33 +60,17 @@ const FLAG_NUMPAD: u64 = 0x0020_0000;
 const FLAG_FN: u64 = 0x0080_0000;
 const FLAG_NONCOALESCED: u64 = 0x0100;
 
-// kVK 수정 키
-const VK_COMMAND: u16 = 0x37;
-const VK_SHIFT: u16 = 0x38;
-const VK_CAPS: u16 = 0x39;
-const VK_OPTION: u16 = 0x3A;
-const VK_CONTROL: u16 = 0x3B;
-const VK_RSHIFT: u16 = 0x3C;
-const VK_ROPTION: u16 = 0x3D;
-const VK_RCONTROL: u16 = 0x3E;
-const VK_RCOMMAND: u16 = 0x36;
-const VK_SPACE: u16 = 0x31;
-const VK_RETURN: u16 = 0x24;
-
-/// 수정 키 → (장치 독립 플래그, 왼/오른쪽 구분 플래그)
-fn modifier_bits(vk: u16) -> Option<(u64, u64)> {
-    Some(match vk {
-        VK_SHIFT => (FLAG_SHIFT, 0x02),
-        VK_RSHIFT => (FLAG_SHIFT, 0x04),
-        VK_CONTROL => (FLAG_CONTROL, 0x01),
-        VK_RCONTROL => (FLAG_CONTROL, 0x2000),
-        VK_OPTION => (FLAG_OPTION, 0x20),
-        VK_ROPTION => (FLAG_OPTION, 0x40),
-        VK_COMMAND => (FLAG_COMMAND, 0x08),
-        VK_RCOMMAND => (FLAG_COMMAND, 0x10),
-        _ => return None,
-    })
-}
+/// 수정 키와 그 플래그 (장치 독립 | 왼/오른쪽 구분)
+const MODIFIERS: [(u16, u64); 8] = [
+    (VK_SHIFT, FLAG_SHIFT | 0x02),
+    (VK_RSHIFT, FLAG_SHIFT | 0x04),
+    (VK_CONTROL, FLAG_CONTROL | 0x01),
+    (VK_RCONTROL, FLAG_CONTROL | 0x2000),
+    (VK_OPTION, FLAG_OPTION | 0x20),
+    (VK_ROPTION, FLAG_OPTION | 0x40),
+    (VK_COMMAND, FLAG_COMMAND | 0x08),
+    (VK_RCOMMAND, FLAG_COMMAND | 0x10),
+];
 
 /// 미디어 키 (NX_KEYTYPE_*): 시스템 정의 이벤트로 보낸다
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,12 +90,11 @@ enum Target {
 
 /// Windows 스캔코드(set 1) + 확장 비트 → macOS 키
 fn map_scancode(sc: u16, ext: bool) -> Option<Target> {
-    let swap = CTRL_AS_COMMAND.load(Ordering::Relaxed);
     let k = |v: u16| Some(Target::Key(v));
     if ext {
         return match sc {
             0x1C => k(0x4C), // 숫자패드 Enter
-            0x1D => k(if swap { VK_RCOMMAND } else { VK_RCONTROL }),
+            0x1D => k(VK_RCONTROL),
             0x35 => k(0x4B), // 숫자패드 /
             0x37 => k(0x69), // PrintScreen → F13
             0x38 => k(VK_ROPTION),
@@ -123,8 +108,8 @@ fn map_scancode(sc: u16, ext: bool) -> Option<Target> {
             0x51 => k(0x79), // PageDown
             0x52 => k(0x72), // Insert → Help
             0x53 => k(0x75), // Delete → 앞으로 지우기
-            0x5B => k(if swap { VK_CONTROL } else { VK_COMMAND }),
-            0x5C => k(if swap { VK_RCONTROL } else { VK_RCOMMAND }),
+            0x5B => k(VK_COMMAND),
+            0x5C => k(VK_RCOMMAND),
             0x5D => k(0x6E), // 메뉴 키
             0x20 => Some(Target::Media(Media::Mute)),
             0x2E => Some(Target::Media(Media::VolumeDown)),
@@ -164,13 +149,7 @@ fn map_scancode(sc: u16, ext: bool) -> Option<Target> {
         0x1A => 0x21, // [
         0x1B => 0x1E, // ]
         0x1C => VK_RETURN,
-        0x1D => {
-            if swap {
-                VK_COMMAND
-            } else {
-                VK_CONTROL
-            }
-        }
+        0x1D => VK_CONTROL,
         0x1E => 0x00, // A
         0x1F => 0x01,
         0x20 => 0x02,
@@ -268,10 +247,10 @@ impl Drop for Source {
 
 pub struct Injector {
     source: Source,
-    /// 눌린 키 (kVK)
-    keys: HashSet<u16>,
-    /// 눌린 수정 키의 플래그 (장치 독립 | 왼/오른쪽)
-    mods: HashSet<u16>,
+    /// 기기에서 누르고 있는 키
+    keyboard: Keyboard,
+    /// 맥에 눌러 둔 수정 키 (shortcut.rs 의 bit)
+    mods: u16,
     caps: bool,
     media: HashSet<u8>,
     vks: HashSet<u16>,
@@ -291,8 +270,8 @@ impl Default for Injector {
         let pos = cursor_location().unwrap_or_default();
         Injector {
             source: Source(source),
-            keys: HashSet::new(),
-            mods: HashSet::new(),
+            keyboard: Keyboard::default(),
+            mods: 0,
             caps: false,
             media: HashSet::new(),
             vks: HashSet::new(),
@@ -338,50 +317,43 @@ fn double_click_interval() -> Duration {
 
 impl Injector {
     fn flags(&self) -> u64 {
-        let mut f = FLAG_NONCOALESCED;
-        for vk in &self.mods {
-            if let Some((a, b)) = modifier_bits(*vk) {
-                f |= a | b;
-            }
-        }
+        let pressed = MODIFIERS.iter().filter(|m| self.mods & bit(m.0) != 0);
+        let f = pressed.fold(FLAG_NONCOALESCED, |f, m| f | m.1);
         if self.caps {
-            f |= FLAG_CAPS;
+            f | FLAG_CAPS
+        } else {
+            f
         }
-        f
     }
 
-    fn post_key(&mut self, vk: u16, down: bool) {
-        if modifier_bits(vk).is_some() {
-            let changed = if down { self.mods.insert(vk) } else { self.mods.remove(&vk) };
-            if !changed {
-                return; // 누르고 있는 동안 되풀이된 입력
+    /// 수정 키의 상태가 바뀌었음을 알린다
+    fn post_flags(&self, vk: u16, down: bool) {
+        let e = unsafe { CGEventCreateKeyboardEvent(self.source.0, vk, down) };
+        if !e.is_null() {
+            unsafe {
+                CGEventSetType(e, FLAGS_CHANGED);
+                CGEventSetFlags(e, self.flags());
             }
-            let e = unsafe { CGEventCreateKeyboardEvent(self.source.0, vk, down) };
-            if !e.is_null() {
-                unsafe {
-                    CGEventSetType(e, FLAGS_CHANGED);
-                    CGEventSetFlags(e, self.flags());
+        }
+        post(e);
+    }
+
+    /// 수정 키를 `want` 만 눌려 있게 한다: 남는 것을 먼저 떼고 모자란 것을 누른다
+    fn set_mods(&mut self, want: u16) {
+        for down in [false, true] {
+            for (vk, _) in MODIFIERS {
+                let changed = (self.mods ^ want) & bit(vk);
+                if changed != 0 && (want & bit(vk) != 0) == down {
+                    self.mods ^= changed;
+                    self.post_flags(vk, down);
                 }
             }
-            post(e);
-            return;
         }
-        if vk == VK_CAPS {
-            // 실제 Caps Lock 은 누를 때 상태가 바뀐다. 한국어 사용자는 보통 입력 소스 전환에 쓰인다
-            if down {
-                self.caps = !self.caps;
-                let e = unsafe { CGEventCreateKeyboardEvent(self.source.0, vk, true) };
-                if !e.is_null() {
-                    unsafe {
-                        CGEventSetType(e, FLAGS_CHANGED);
-                        CGEventSetFlags(e, self.flags());
-                    }
-                }
-                post(e);
-            }
-            return;
-        }
-        self.post_plain_key(vk, down, false);
+    }
+
+    /// 단축키를 바꾸고 나서 맥에 눌러 둘 수정 키 맞추기
+    fn sync_mods(&mut self) {
+        self.set_mods(self.keyboard.modifiers());
     }
 
     /// 수정 키가 아닌 보통 키. `repeat` = 누르고 있어서 되풀이된 입력
@@ -396,16 +368,12 @@ impl Injector {
         post(e);
     }
 
+    /// 수정 키 하나와 함께 눌렀다 뗀다. 그동안 다른 수정 키는 떼어 둔다
     fn tap(&mut self, modifier: u16, vk: u16) {
-        let had = self.mods.contains(&modifier);
-        if !had {
-            self.post_key(modifier, true);
-        }
-        self.post_key(vk, true);
-        self.post_key(vk, false);
-        if !had {
-            self.post_key(modifier, false);
-        }
+        self.set_mods(bit(modifier));
+        self.post_plain_key(vk, true, false);
+        self.post_plain_key(vk, false, false);
+        self.sync_mods();
     }
 
     fn post_media(&mut self, m: Media, down: bool) {
@@ -442,19 +410,25 @@ impl Injector {
 
     pub fn key(&mut self, scancode: u16, extended: bool, down: bool) {
         match map_scancode(scancode, extended) {
-            Some(Target::Key(vk)) => {
-                if modifier_bits(vk).is_none() {
-                    let changed = if down { self.keys.insert(vk) } else { self.keys.remove(&vk) };
-                    if !changed {
-                        // 누른 적 없는 키를 떼는 것은 무시하고, 계속 누르고 있는 키는 되풀이로 표시한다
-                        // (Caps Lock 은 되풀이될 때마다 바뀌면 안 되므로 한 번만)
-                        if down && vk != VK_CAPS {
-                            self.post_plain_key(vk, true, true);
-                        }
-                        return;
-                    }
+            Some(Target::Key(vk)) if is_modifier(vk) => {
+                self.keyboard.modifier(vk, down, || front_app().is_some_and(|id| is_terminal(&id)));
+                self.sync_mods();
+            }
+            Some(Target::Key(vk)) if down => {
+                let (key, repeat) = self.keyboard.press(vk);
+                if key != VK_CAPS {
+                    self.sync_mods();
+                    self.post_plain_key(key, true, repeat);
+                } else if !repeat {
+                    // 실제 Caps Lock 은 누를 때 상태가 바뀐다. 한국어 사용자는 보통 입력 소스 전환에 쓰인다
+                    self.caps = !self.caps;
+                    self.post_flags(key, true);
                 }
-                self.post_key(vk, down);
+            }
+            Some(Target::Key(vk)) => {
+                if let Some(key) = self.keyboard.release(vk).filter(|&k| k != VK_CAPS) {
+                    self.post_plain_key(key, false, false);
+                }
             }
             Some(Target::Media(m)) => self.post_media(m, down),
             None => {}
@@ -479,6 +453,14 @@ impl Injector {
             0xB1 => self.post_media(Media::Previous, down),
             0xB3 => self.post_media(Media::Play, down),
             _ => {}
+        }
+    }
+
+    /// 맥에서 접속했는지 (핑마다 불린다): 맥이 아니면 단축키를 맥에 맞게 바꾼다
+    pub fn set_client_mac(&mut self, mac: bool) {
+        let windows = !mac && WINDOWS_SHORTCUTS.load(Ordering::Relaxed);
+        if self.keyboard.set_windows(windows) && windows {
+            log!("윈도우 단축키를 맥의 단축키로 바꿔서 받습니다 (Ctrl+C → ⌘C)");
         }
     }
 
@@ -547,6 +529,8 @@ impl Injector {
         }
         self.buttons[i] = down;
         if down {
+            self.keyboard.before_mouse();
+            self.sync_mods();
             // 같은 버튼을 가까운 위치에서 빠르게 다시 누르면 더블/트리플 클릭
             let now = Instant::now();
             let count = match self.last_click {
@@ -584,6 +568,8 @@ impl Injector {
         if px == 0 && py == 0 {
             return;
         }
+        self.keyboard.before_mouse();
+        self.sync_mods();
         // 휠은 포인터가 있는 자리의 창으로 간다 (버튼 이벤트는 자리를 함께 싣는다)
         if self.left_position() {
             self.post_move();
@@ -598,12 +584,12 @@ impl Injector {
 
     /// 눌려 있는 모든 키와 버튼을 뗀다.
     pub fn release_all(&mut self) {
-        for vk in std::mem::take(&mut self.keys) {
-            self.post_key(vk, false);
+        for key in self.keyboard.release_all() {
+            if key != VK_CAPS {
+                self.post_plain_key(key, false, false);
+            }
         }
-        for vk in self.mods.iter().copied().collect::<Vec<_>>() {
-            self.post_key(vk, false);
-        }
+        self.sync_mods();
         for m in [Media::VolumeUp, Media::VolumeDown, Media::Mute, Media::Play, Media::Next, Media::Previous] {
             if self.media.contains(&(m as u8)) {
                 self.post_media(m, false);

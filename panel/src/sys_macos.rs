@@ -13,11 +13,11 @@ use std::sync::OnceLock;
 
 use tao::window::{Window, WindowBuilder};
 
+use miles_common::presence::default_state_dir;
+
 use crate::Paths;
 
 pub const OS: &str = "macos";
-/// 이 OS 에서 호스트(이 기기 공유) 기능을 쓸 수 있는지
-pub const HOST_SUPPORTED: bool = true;
 const AGENT_LABEL: &str = "local.milesdesktop.host";
 
 /// 이미 실행 중이면 true (상태 폴더의 잠금 파일. 잠금은 프로세스가 끝날 때까지 유지)
@@ -32,25 +32,6 @@ pub fn focus_existing() -> bool {
         }
         Err(_) => true,
     }
-}
-
-/// ~/Library/Application Support/Miles_Desktop (호스트와 같은 곳)
-pub fn default_state_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library").join("Application Support").join("Miles_Desktop")
-}
-
-pub fn tailscale_command() -> Option<Command> {
-    let app = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    if app.exists() {
-        return Some(Command::new(app));
-    }
-    for p in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
-        if Path::new(p).exists() {
-            return Some(Command::new(p));
-        }
-    }
-    None
 }
 
 /// 이 Mac 의 이름. 화면을 갱신할 때마다 부르므로 한 번만 알아낸다
@@ -213,8 +194,6 @@ pub fn start_host(paths: &Paths) {
     }
     launchctl(&["kickstart", &target]);
 }
-
-pub fn prepare_client(_cmd: &mut Command) {}
 
 /// 저장된 접속 키 파일은 나만 읽을 수 있게
 pub fn restrict_file(p: &Path) {

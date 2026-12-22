@@ -2,7 +2,7 @@
 //! - Windows: OpenH264 (oh264.rs)
 //! - macOS: VideoToolbox (platform/macos)
 
-// threads / complexity / screen 은 OpenH264(Windows) 전용
+// qp / threads / complexity / screen 은 OpenH264(Windows) 전용
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub struct EncodeSettings {
@@ -33,21 +33,6 @@ impl RcMode {
             "bitrate" => Some(RcMode::Bitrate),
             "buffer" => Some(RcMode::Buffer),
             _ => None,
-        }
-    }
-}
-
-impl Default for EncodeSettings {
-    fn default() -> Self {
-        EncodeSettings {
-            bitrate_kbps: 20_000,
-            fps: 60,
-            qp_min: 12,
-            qp_max: 36,
-            rc: RcMode::Bitrate,
-            threads: 4,
-            complexity: 0,
-            screen: false,
         }
     }
 }

@@ -26,10 +26,10 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use miles_common::config::{read_text, Config};
-use miles_common::proc::output_within;
+use miles_common::config::Config;
+use miles_common::{autofit, now_ms, presence};
 use serde_json::{json, Value};
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
@@ -96,8 +96,7 @@ impl Paths {
             .unwrap_or_else(|| PathBuf::from("."));
         // MILES_HOST_DIR / MILES_STATE_DIR: 개발·시험용 (설치된 호스트와 분리)
         let host_dir = std::env::var_os("MILES_HOST_DIR").map(PathBuf::from).unwrap_or(exe_dir);
-        let state_dir = std::env::var_os("MILES_STATE_DIR").map(PathBuf::from).unwrap_or_else(sys::default_state_dir);
-        Paths { host_dir, state_dir }
+        Paths { host_dir, state_dir: presence::default_state_dir() }
     }
     pub fn host_exe(&self) -> PathBuf {
         self.host_dir.join(format!("Miles_Desktop_Host{EXE}"))
@@ -124,10 +123,6 @@ impl Paths {
     fn viewer_log(&self, id: u32) -> PathBuf {
         self.state_dir.join("viewers").join(format!("viewer-{id}.log"))
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 // ── 이 기기 공유하기 (호스트) ──────────────────────────
@@ -162,60 +157,6 @@ fn set_power(paths: &Paths, on: bool) {
     sys::start_host(paths);
 }
 
-fn tailscale() -> Value {
-    let Some(mut cmd) = sys::tailscale_command() else {
-        return json!({ "state": "Missing", "devices": [] });
-    };
-    let Some(out) = output_within(cmd.args(["status", "--json"]), Duration::from_secs(10)) else {
-        return json!({ "state": "Unknown", "devices": [] });
-    };
-    // tailscale 출력은 UTF-8 (기기 이름에 한글이 있을 수 있음)
-    let Ok(j) = serde_json::from_slice::<Value>(&out) else {
-        return json!({ "state": "Stopped", "devices": [] });
-    };
-    let ipv4 = |n: &Value| -> String {
-        n["TailscaleIPs"]
-            .as_array()
-            .and_then(|a| a.iter().filter_map(Value::as_str).find(|s| !s.contains(':')))
-            .unwrap_or("")
-            .to_string()
-    };
-    // 관리 페이지에 보이는 기기 이름 = DNS 이름의 첫 부분
-    let name = |n: &Value| -> String {
-        let dns = n["DNSName"].as_str().unwrap_or("");
-        let first = dns.split('.').next().unwrap_or("");
-        if !first.is_empty() {
-            first.to_string()
-        } else {
-            n["HostName"].as_str().unwrap_or("").to_string() // 비어 있으면 화면이 "기기" 로 보여 준다
-        }
-    };
-    let mut devices = Vec::new();
-    if let Some(peers) = j["Peer"].as_object() {
-        for n in peers.values() {
-            let ip = ipv4(n);
-            if ip.is_empty() {
-                continue;
-            }
-            devices.push(json!({
-                "name": name(n),
-                "ip": ip,
-                "os": n["OS"].as_str().unwrap_or(""),
-                "online": n["Online"].as_bool().unwrap_or(false),
-                "direct": !n["CurAddr"].as_str().unwrap_or("").is_empty(),
-                "relay": n["Relay"].as_str().unwrap_or(""),
-                "lastSeen": n["LastSeen"].as_str().unwrap_or(""),
-            }));
-        }
-    }
-    json!({
-        "state": j["BackendState"].as_str().unwrap_or("Unknown"),
-        "selfIp": ipv4(&j["Self"]),
-        "selfName": name(&j["Self"]),
-        "devices": devices,
-    })
-}
-
 // ── 다른 기기에 연결하기 (클라이언트) ──────────────────
 
 /// 저장된 기기 (host = 주소, key = 접속 키)
@@ -237,18 +178,12 @@ fn legacy_client_conf() -> Option<Saved> {
         let base = PathBuf::from(std::env::var_os("HOME")?).join(".config");
         [base.join("miles_desktop").join("client.conf"), base.join("remotedesk").join("client.conf")]
     };
-    let text = candidates.iter().find_map(|p| read_text(p).ok())?;
-    let get = |name: &str| {
-        text.lines().find_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            (k.trim() == name).then(|| v.trim().trim_matches('"').trim().to_string())
-        })
-    };
+    let conf = candidates.iter().find_map(|p| Config::load(p).ok())?;
+    let get = |name| conf.str(name).map(str::trim).filter(|v| !v.is_empty());
     // 기본 포트는 떼어서 Tailscale 기기 목록의 주소와 맞춘다
-    let host = get("host").filter(|h| !h.is_empty())?;
-    let host = host.strip_suffix(":47800").map(String::from).unwrap_or(host);
-    let key = get("key").filter(|k| !k.is_empty())?;
-    Some(Saved { host, name: String::new(), key })
+    let host = get("host")?;
+    let host = host.strip_suffix(":47800").unwrap_or(host).to_string();
+    Some(Saved { host, name: String::new(), key: get("key")?.to_string() })
 }
 
 fn load_saved(paths: &Paths) -> Vec<Saved> {
@@ -350,7 +285,7 @@ impl Client {
         }
         let name = if name.trim().is_empty() { host.to_string() } else { name.trim().to_string() };
         // 이 기기가 원격 제어되는 중에는 다른 기기에 연결하지 않는다 (서로 제어하면 화면이 끝없이 겹침)
-        if miles_common::presence::host_live(&self.paths.state_dir) {
+        if presence::host_live(&self.paths.state_dir) {
             return Err(notice("hostLive"));
         }
         if self.viewers.lock().unwrap().iter().any(|v| v.host == host) {
@@ -383,7 +318,6 @@ impl Client {
         if let Ok(extra) = std::env::var("MILES_CLIENT_EXTRA") {
             cmd.args(extra.split_whitespace());
         }
-        sys::prepare_client(&mut cmd);
         let child = cmd.spawn().map_err(|e| json!({ "code": "spawn", "err": e.to_string() }))?;
         self.event("open", &name, None);
         self.viewers.lock().unwrap().push(Viewer { id, host: host.to_string(), name, child, since: now_ms() });
@@ -490,20 +424,20 @@ fn snapshot(paths: &Paths, client: &Client, ts: &Value) -> String {
     json!({
         "now": now_ms(),
         "os": sys::OS,
-        "hostSupported": sys::HOST_SUPPORTED,
         "running": running,
         "flagOff": paths.flag().exists(),
         "hostInstalled": paths.host_exe().exists(),
         "host": host,
         "key": key,
         "port": port,
+        "autoResolution": autofit::enabled(&paths.state_dir),
         "tailscale": ts,
         "computerName": sys::computer_name(),
         "panelVersion": env!("CARGO_PKG_VERSION"),
         "client": client.snapshot(),
         // 호스트/클라이언트 동시 사용 방지 (common::presence)
-        "hostLive": miles_common::presence::host_live(&paths.state_dir),
-        "clientBusy": miles_common::presence::client_active(&paths.state_dir),
+        "hostLive": presence::host_live(&paths.state_dir),
+        "clientBusy": presence::client_active(&paths.state_dir),
     })
     .to_string()
 }
@@ -517,7 +451,7 @@ fn spawn_tailscale_watcher() -> (mpsc::Receiver<Value>, mpsc::Sender<()>) {
     let (out, results) = mpsc::channel();
     let (refresh, requests) = mpsc::channel::<()>();
     std::thread::spawn(move || loop {
-        if out.send(tailscale()).is_err() {
+        if out.send(miles_common::tailscale::status()).is_err() {
             return;
         }
         let wait = Duration::from_secs(if MINIMIZED.load(Ordering::Relaxed) { 12 } else { 4 });
@@ -634,6 +568,10 @@ fn build_webview(
                 apply_window_theme(&win, light);
             }
             "lang" => save_lang(&paths, &s("lang")),
+            "autoResolution" => {
+                let _ = autofit::set(&paths.state_dir, msg["on"].as_bool().unwrap_or(true));
+                let _ = wake_tx.send(());
+            }
             "openLog" => sys::open_text_file(&paths.log()),
             "openFolder" => sys::open_folder(&paths.host_dir),
             "connect" => {

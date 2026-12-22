@@ -293,9 +293,11 @@ main::-webkit-scrollbar-thumb { background: var(--point); border-radius: 10px; b
 /* ── 모달 / 알림 ── */
 .scrim {
   position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center;
-  opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 10;
+  opacity: 0; pointer-events: none; z-index: 10;
+  /* 닫힌 창의 버튼에 키보드로 닿지 않도록 */
+  visibility: hidden; transition: opacity .18s, visibility 0s .18s;
 }
-.scrim.show { opacity: 1; pointer-events: auto; }
+.scrim.show { opacity: 1; pointer-events: auto; visibility: visible; transition-delay: 0s; }
 .modal {
   width: 420px; max-width: calc(100% - 40px); background: var(--card); border: 1px solid var(--line-2); border-radius: 18px;
   padding: 24px; transform: translateY(6px) scale(.98); transition: transform .2s; box-shadow: var(--shadow);
@@ -307,6 +309,14 @@ main::-webkit-scrollbar-thumb { background: var(--point); border-radius: 10px; b
 .modal .input { width: 100%; margin-top: 16px; font-size: 15px; height: 44px; }
 .check { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--muted); font-size: 13px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--green); }
+/* 설정 항목: 글 + 작은 스위치 (꺼짐이 문제 상태는 아니므로 빨간색을 쓰지 않는다) */
+.opt { display: flex; align-items: center; gap: 18px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.opt .txt { flex: 1; min-width: 0; }
+.opt b { font-weight: 600; font-size: 14.5px; }
+.opt p { margin-top: 4px; font-size: 13px; }
+.opt-sw { width: 46px; height: 26px; margin-top: 0; background: var(--point); box-shadow: inset 0 0 0 1px var(--line-2); }
+.opt-sw span { top: 4px; left: 4px; width: 18px; height: 18px; background: var(--muted); }
+.opt-sw.on span { transform: translateX(20px); }
 .modal .acts { display: flex; gap: 8px; margin-top: 22px; justify-content: flex-end; }
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
@@ -339,6 +349,7 @@ footer .sp { flex: 1; }
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.2"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.6a7.6 7.6 0 0 0 0-3.2l2-1.5-2-3.4-2.3 1a7.6 7.6 0 0 0-2.8-1.6L14 2.5h-4l-.3 2.4a7.6 7.6 0 0 0-2.8 1.6l-2.3-1-2 3.4 2 1.5a7.6 7.6 0 0 0 0 3.2l-2 1.5 2 3.4 2.3-1a7.6 7.6 0 0 0 2.8 1.6l.3 2.4h4l.3-2.4a7.6 7.6 0 0 0 2.8-1.6l2.3 1 2-3.4z"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3C9.5 5.6 8.2 8.6 8.2 12s1.3 6.4 3.8 9"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
@@ -358,7 +369,9 @@ footer .sp { flex: 1; }
         <button class="lang-btn" id="langBtn" aria-haspopup="menu" aria-expanded="false" data-i18n-title="lang" data-i18n-aria="lang"><svg class="ico"><use href="#i-globe"/></svg><span id="langName">한국어</span></button>
         <div class="menu" id="langMenu" role="menu"></div>
       </div>
-      <button class="icon-btn" id="themeBtn" title="라이트 모드로 바꾸기" data-i18n-aria="theme.aria" aria-label="화면 테마 바꾸기"><svg class="ico"><use href="#i-sun"/></svg></button><span class="chip" id="tsChip"><i class="led" id="tsLed"></i><span id="tsText">Tailscale</span></span>
+      <button class="icon-btn" id="themeBtn" title="라이트 모드로 바꾸기" data-i18n-aria="theme.aria" aria-label="화면 테마 바꾸기"><svg class="ico"><use href="#i-sun"/></svg></button>
+      <button class="icon-btn" id="setBtn" data-i18n-title="set.title" data-i18n-aria="set.title" title="설정"><svg class="ico"><use href="#i-gear"/></svg></button>
+      <span class="chip" id="tsChip"><i class="led" id="tsLed"></i><span id="tsText">Tailscale</span></span>
     </div>
   </header>
 
@@ -462,6 +475,18 @@ footer .sp { flex: 1; }
   </div>
 </div>
 
+<!-- 설정 -->
+<div class="scrim" id="setModal">
+  <div class="modal">
+    <h3 data-i18n="set.title">설정</h3>
+    <div class="opt">
+      <div class="txt"><b data-i18n="set.fit">최적 해상도 자동 선택</b><p data-i18n="set.fitText">호스트와 클라이언트의 해상도를 비교해 적합한 해상도로 화면을 자동 설정합니다.</p></div>
+      <button class="switch opt-sw" id="fitSw" role="switch" aria-checked="false" data-i18n-aria="set.fit" aria-label="최적 해상도 자동 선택"><span></span></button>
+    </div>
+    <div class="acts"><button class="btn ghost" id="setClose" data-i18n="btn.close">닫기</button></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"><svg class="ico" id="toastIco"><use href="#i-check"/></svg><span id="toastText"></span></div>
 
 <script>
@@ -518,6 +543,19 @@ footer .sp { flex: 1; }
     'recent.title': ['최근 활동', '最近活动', '最近のアクティビティ', 'Recent activity', 'Последние события', 'Actividad reciente', 'Letzte Aktivität', 'Activité récente'],
     'off.title': ['원격 제어를 중단하고 종료하시겠습니까?', '要停止远程控制并结束吗？', '遠隔操作を中止して終了しますか？', 'Stop remote control and end the session?', 'Остановить удалённое управление и завершить?', '¿Detener el control remoto y finalizar?', 'Fernsteuerung stoppen und beenden?', 'Arrêter le contrôle à distance et terminer ?'],
     'btn.cancel': ['취소', '取消', 'キャンセル', 'Cancel', 'Отмена', 'Cancelar', 'Abbrechen', 'Annuler'],
+    'btn.close': ['닫기', '关闭', '閉じる', 'Close', 'Закрыть', 'Cerrar', 'Schließen', 'Fermer'],
+    'set.title': ['설정', '设置', '設定', 'Settings', 'Настройки', 'Ajustes', 'Einstellungen', 'Paramètres'],
+    'set.fit': ['최적 해상도 자동 선택', '自动选择最佳分辨率', '最適な解像度を自動選択', 'Choose the best resolution automatically', 'Автовыбор оптимального разрешения', 'Elegir automáticamente la mejor resolución', 'Optimale Auflösung automatisch wählen', 'Choisir automatiquement la meilleure résolution'],
+    'set.fitText': [
+      '호스트와 클라이언트의 해상도를 비교해 적합한 해상도로 화면을 자동 설정합니다.',
+      '比较主机与客户端的分辨率，自动将屏幕设置为合适的分辨率。',
+      'ホストとクライアントの解像度を比較し、適切な解像度に画面を自動設定します。',
+      'Compares the resolutions of the host and the client and automatically sets the screen to a suitable one.',
+      'Сравнивает разрешения хоста и клиента и автоматически устанавливает подходящее разрешение экрана.',
+      'Compara las resoluciones del host y del cliente y ajusta automáticamente la pantalla a la más adecuada.',
+      'Vergleicht die Auflösungen von Host und Client und stellt den Bildschirm automatisch auf eine passende Auflösung ein.',
+      "Compare les résolutions de l'hôte et du client et règle automatiquement l'écran sur une résolution adaptée.",
+    ],
     'btn.end': ['종료', '结束', '終了', 'End', 'Завершить', 'Finalizar', 'Beenden', 'Terminer'],
     'key.title': ['접속 키 입력', '输入访问密钥', 'アクセスキーを入力', 'Enter access key', 'Введите ключ доступа', 'Introduzca la clave de acceso', 'Zugangsschlüssel eingeben', "Saisir la clé d'accès"],
     'key.remember': ['이 기기의 접속 키 저장', '保存此设备的访问密钥', 'このデバイスのアクセスキーを保存', 'Remember the access key for this device', 'Запомнить ключ для этого устройства', 'Guardar la clave de este equipo', 'Schlüssel für dieses Gerät speichern', 'Mémoriser la clé de cet appareil'],
@@ -542,7 +580,6 @@ footer .sp { flex: 1; }
     'justNow': ['방금 전', '刚刚', 'たった今', 'just now', 'только что', 'justo ahora', 'gerade eben', "à l'instant"],
     'pill.turningOn': ['켜는 중', '正在开启', 'オンにしています', 'Turning on', 'Включение', 'Activando', 'Wird aktiviert', 'Activation'],
     'pill.turningOff': ['끄는 중', '正在关闭', 'オフにしています', 'Turning off', 'Выключение', 'Desactivando', 'Wird deaktiviert', 'Désactivation'],
-    'pill.soon': ['준비 중', '准备中', '準備中', 'Coming soon', 'Скоро', 'Próximamente', 'Demnächst', 'Bientôt'],
     'st.turningOn': ['공유를 켜는 중', '正在开启共享', '共有をオンにしています', 'Turning on sharing', 'Включение доступа', 'Activando el uso compartido', 'Freigabe wird aktiviert', 'Activation du partage'],
     'st.turningOff': ['공유를 끄는 중', '正在关闭共享', '共有をオフにしています', 'Turning off sharing', 'Выключение доступа', 'Desactivando el uso compartido', 'Freigabe wird deaktiviert', 'Désactivation du partage'],
     'sub.wait': ['잠시만 기다려 주세요.', '请稍候。', 'しばらくお待ちください。', 'Please wait a moment.', 'Подождите немного.', 'Espere un momento.', 'Bitte einen Moment warten.', 'Veuillez patienter.'],
@@ -576,17 +613,6 @@ footer .sp { flex: 1; }
     'sub.stopped': ['공유 프로그램이 실행 중이 아닙니다. 스위치를 켜면 시작합니다.', '共享程序未在运行。打开开关即可启动。', '共有プログラムが実行されていません。スイッチをオンにすると起動します。', 'The sharing program is not running. Turn on the switch to start it.', 'Программа доступа не запущена. Включите переключатель, чтобы запустить её.', 'El programa para compartir no se está ejecutando. Active el interruptor para iniciarlo.', 'Das Freigabeprogramm läuft nicht. Schalten Sie den Schalter ein, um es zu starten.', "Le programme de partage n'est pas lancé. Activez l'interrupteur pour le démarrer."],
     'st.missing': ['설치 확인 필요', '需要检查安装', 'インストールの確認が必要', 'Check the installation', 'Проверьте установку', 'Revise la instalación', 'Installation prüfen', "Vérifiez l'installation"],
     'sub.missing': ['설치 폴더에서 공유 프로그램(Miles_Desktop_Host)을 찾을 수 없습니다.', '在安装文件夹中找不到共享程序（Miles_Desktop_Host）。', 'インストールフォルダーに共有プログラム（Miles_Desktop_Host）が見つかりません。', 'The sharing program (Miles_Desktop_Host) was not found in the install folder.', 'Программа доступа (Miles_Desktop_Host) не найдена в папке установки.', 'No se encontró el programa para compartir (Miles_Desktop_Host) en la carpeta de instalación.', 'Das Freigabeprogramm (Miles_Desktop_Host) wurde im Installationsordner nicht gefunden.', "Le programme de partage (Miles_Desktop_Host) est introuvable dans le dossier d'installation."],
-    'st.unsupported': ['이 기기에서는 공유를 지원하지 않습니다', '此设备不支持共享', 'このデバイスは共有に対応していません', 'Sharing is not supported on this device', 'Это устройство не поддерживает общий доступ', 'Este equipo no admite el uso compartido', 'Freigabe wird auf diesem Gerät nicht unterstützt', "Le partage n'est pas pris en charge sur cet appareil"],
-    'sub.unsupported': [
-      '이 기기의 화면을 다른 기기로 공유하는 기능은 지원하지 않습니다. 다른 기기에 연결은 사용할 수 있습니다.',
-      '不支持将此设备的屏幕共享到其他设备，但可以使用“{tab.connect}”。',
-      'このデバイスの画面をほかのデバイスに共有する機能には対応していません。「{tab.connect}」は使用できます。',
-      "Sharing this device's screen with other devices is not supported. You can still use {tab.connect}.",
-      'Показ экрана этого устройства на других устройствах не поддерживается. Вкладка «{tab.connect}» доступна.',
-      'No se admite compartir la pantalla de este equipo con otros. Puede usar «{tab.connect}».',
-      'Das Freigeben des Bildschirms dieses Geräts wird nicht unterstützt. „{tab.connect}“ können Sie weiterhin verwenden.',
-      "Le partage de l'écran de cet appareil n'est pas pris en charge. Vous pouvez toujours utiliser « {tab.connect} ».",
-    ],
     'st.error': ['문제 발생', '出现问题', '問題が発生しました', 'Something went wrong', 'Возникла проблема', 'Se produjo un problema', 'Ein Problem ist aufgetreten', 'Un problème est survenu'],
     'unknownError': ['알 수 없는 오류', '未知错误', '不明なエラー', 'Unknown error', 'Неизвестная ошибка', 'Error desconocido', 'Unbekannter Fehler', 'Erreur inconnue'],
     'sw.turnOff': ['공유 끄기', '关闭共享', '共有をオフにする', 'Turn off sharing', 'Выключить доступ', 'Desactivar el uso compartido', 'Freigabe ausschalten', 'Désactiver le partage'],
@@ -615,8 +641,6 @@ footer .sp { flex: 1; }
     'step1': ['다른 기기에서 Miles Desktop 열기', '在其他设备上打开 Miles Desktop', 'ほかのデバイスで Miles Desktop を開く', 'Open Miles Desktop on another device', 'Откройте Miles Desktop на другом устройстве', 'Abra Miles Desktop en otro equipo', 'Miles Desktop auf einem anderen Gerät öffnen', 'Ouvrez Miles Desktop sur un autre appareil'],
     'step2': ['{tab.connect}에서 <b>{name}</b> 선택', '在“{tab.connect}”中选择 <b>{name}</b>', '「{tab.connect}」で <b>{name}</b> を選択', 'Choose <b>{name}</b> in {tab.connect}', 'Выберите <b>{name}</b> на вкладке «{tab.connect}»', 'Elija <b>{name}</b> en «{tab.connect}»', '<b>{name}</b> unter „{tab.connect}“ auswählen', 'Choisissez <b>{name}</b> dans « {tab.connect} »'],
     'step3': ['오른쪽의 접속 키 입력', '输入右侧的访问密钥', '右側のアクセスキーを入力', 'Enter the access key shown on the right', 'Введите ключ доступа, указанный справа', 'Introduzca la clave de acceso de la derecha', 'Zugangsschlüssel von rechts eingeben', "Saisissez la clé d'accès affichée à droite"],
-    'unsup.title': ['지금 할 수 있는 것', '现在可以做的', '今できること', 'What you can do now', 'Что можно сделать сейчас', 'Lo que puede hacer ahora', 'Was Sie jetzt tun können', 'Ce que vous pouvez faire'],
-    'unsup.body': ['위쪽의 <b>{tab.connect}</b>에서 내 Windows PC에 연결해 사용할 수 있습니다.', '可以在上方的<b>{tab.connect}</b>中连接并使用您的 Windows 电脑。', '上部の<b>{tab.connect}</b>から自分の Windows PC に接続して使用できます。', 'Use <b>{tab.connect}</b> at the top to connect to your Windows PC.', 'Используйте вкладку <b>{tab.connect}</b> вверху, чтобы подключиться к своему ПК с Windows.', 'Use <b>{tab.connect}</b> en la parte superior para conectarse a su PC con Windows.', 'Verwenden Sie oben <b>{tab.connect}</b>, um sich mit Ihrem Windows-PC zu verbinden.', 'Utilisez <b>{tab.connect}</b> en haut pour vous connecter à votre PC Windows.'],
     'offIdle.title': ['공유가 꺼져 있습니다', '共享已关闭', '共有はオフです', 'Sharing is off', 'Доступ выключен', 'El uso compartido está desactivado', 'Die Freigabe ist ausgeschaltet', 'Le partage est désactivé'],
     'offIdle.body': ['오른쪽 위 스위치를 켜면 다른 기기에서 다시 접속할 수 있습니다.', '打开右上角的开关后，其他设备即可重新连接。', '右上のスイッチをオンにすると、ほかのデバイスから再び接続できます。', 'Turn on the switch at the top right to let other devices connect again.', 'Включите переключатель справа вверху, чтобы другие устройства снова могли подключаться.', 'Active el interruptor de arriba a la derecha para que otros equipos puedan volver a conectarse.', 'Schalten Sie den Schalter oben rechts ein, damit sich andere Geräte wieder verbinden können.', "Activez l'interrupteur en haut à droite pour que les autres appareils puissent à nouveau se connecter."],
     'errIdle.title': ['접속을 받을 수 없습니다', '无法接受连接', '接続を受け付けられません', 'Cannot accept connections', 'Невозможно принимать подключения', 'No se pueden aceptar conexiones', 'Verbindungen können nicht angenommen werden', "Impossible d'accepter des connexions"],
@@ -701,6 +725,8 @@ footer .sp { flex: 1; }
     'hev.blocked': ['차단 중인 주소의 접속 거부: {ip}', '已拒绝来自被阻止地址的连接：{ip}', 'ブロック中のアドレスからの接続を拒否: {ip}', 'Rejected connection from blocked address: {ip}', 'Отклонено подключение с заблокированного адреса: {ip}', 'Conexión rechazada desde una dirección bloqueada: {ip}', 'Verbindung von gesperrter Adresse abgelehnt: {ip}', 'Connexion refusée depuis une adresse bloquée : {ip}'],
     'hev.version': ['버전 불일치로 거부: {ip} (클라이언트 v{v})', '版本不一致，已拒绝：{ip}（客户端 v{v}）', 'バージョン不一致のため拒否: {ip}（クライアント v{v}）', 'Rejected due to version mismatch: {ip} (client v{v})', 'Отклонено из-за несовпадения версий: {ip} (клиент v{v})', 'Rechazado por versión incompatible: {ip} (cliente v{v})', 'Wegen Versionskonflikt abgelehnt: {ip} (Client v{v})', 'Refusé, version incompatible : {ip} (client v{v})'],
     'hev.replace': ['같은 기기({ip})의 재접속: 이전 연결을 대신합니다', '同一设备（{ip}）重新连接：替换之前的连接', '同じデバイス（{ip}）の再接続: 以前の接続を置き換えます', 'Reconnect from the same device ({ip}): replacing the previous connection', 'Повторное подключение с того же устройства ({ip}): заменяет прежнее соединение', 'Reconexión desde el mismo equipo ({ip}): sustituye la conexión anterior', 'Erneute Verbindung vom selben Gerät ({ip}): ersetzt die vorherige Verbindung', 'Reconnexion du même appareil ({ip}) : remplace la connexion précédente'],
+    'hev.fit': ['접속한 기기에 맞게 해상도를 바꿨습니다: {from} → {to}', '已根据连接的设备调整分辨率：{from} → {to}', '接続したデバイスに合わせて解像度を変更しました：{from} → {to}', 'Resolution changed to fit the connected device: {from} → {to}', 'Разрешение изменено под подключённое устройство: {from} → {to}', 'Resolución ajustada al equipo conectado: {from} → {to}', 'Auflösung an das verbundene Gerät angepasst: {from} → {to}', "Résolution adaptée à l'appareil connecté : {from} → {to}"],
+    'hev.unfit': ['해상도를 원래대로 되돌렸습니다: {size}', '已恢复原来的分辨率：{size}', '解像度を元に戻しました：{size}', 'Original resolution restored: {size}', 'Исходное разрешение восстановлено: {size}', 'Resolución original restaurada: {size}', 'Ursprüngliche Auflösung wiederhergestellt: {size}', "Résolution d'origine rétablie : {size}"],
     'hev.wait': ['대기: {ip} — {why}', '等待：{ip} — {why}', '待機: {ip} — {why}', 'Waiting: {ip} — {why}', 'Ожидание: {ip} — {why}', 'En espera: {ip} — {why}', 'Wartet: {ip} — {why}', 'En attente : {ip} — {why}'],
     'why.local': ['이 기기에서 다른 기기에 연결 중', '此设备正在连接其他设备', 'このデバイスはほかのデバイスに接続中', 'this device is connected to another device', 'это устройство подключено к другому', 'este equipo está conectado a otro', 'dieses Gerät ist mit einem anderen verbunden', 'cet appareil est connecté à un autre'],
     'why.same': ['같은 기기의 다른 창이 사용 중', '同一设备的另一个窗口正在使用', '同じデバイスの別のウィンドウが使用中', 'another window from the same device is in use', 'используется другим окном того же устройства', 'otra ventana del mismo equipo lo está usando', 'ein anderes Fenster desselben Geräts ist aktiv', "une autre fenêtre du même appareil l'utilise"],
@@ -749,6 +775,8 @@ footer .sp { flex: 1; }
     [/^대기 중이던 (\S+) 의 연결이 끊겼습니다$/, 'hev.leave', ['ip']],
     [/^연결됨: (\S+) — 제어 시작$/, 'hev.connect', ['ip']],
     [/^연결 종료: (\S+) \((.*)\) · 평균 프레임 왕복 (\d+)ms$/, 'hev.disconnect', ['ip', 'reason', 'rtt']],
+    [/^접속한 기기에 맞게 해상도를 바꿨습니다: (\S+) → (\S+)$/, 'hev.fit', ['from', 'to']],
+    [/^해상도를 원래대로 되돌렸습니다: (\S+)$/, 'hev.unfit', ['size']],
     [/^이 기기에서 다른 기기에 연결 중$/, 'why.local', []],
     [/^같은 기기의 다른 창이 사용 중$/, 'why.same', []],
     [/^현재 (\S*)에서 사용 중$/, 'why.inUse', ['ip']],
@@ -860,7 +888,6 @@ footer .sp { flex: 1; }
 
   // ── 이 기기 공유 ─────────────────────────
   function hostState(s) {
-    if (!s.hostSupported) return 'unsupported';
     if (!s.running) return s.flagOff ? 'off' : (s.hostInstalled ? 'stopped' : 'missing');
     const h = s.host || {};
     if (s.flagOff || h.state === 'off') return 'off';
@@ -905,10 +932,6 @@ footer .sp { flex: 1; }
       pill = ['off', 'OFF'];
       title = t('st.missing');
       sub = th('sub.missing');
-    } else if (st === 'unsupported') {
-      pill = ['', t('pill.soon')];
-      title = t('st.unsupported');
-      sub = th('sub.unsupported');
     } else {
       pill = ['off', 'OFF'];
       title = t('st.error');
@@ -923,7 +946,7 @@ footer .sp { flex: 1; }
     const swOn = pending ? pending.want === 'on' : on;
     sw.className = 'switch' + (swOn ? ' on' : '') + (pending ? ' busy' : '');
     sw.setAttribute('aria-checked', String(swOn));
-    sw.disabled = st === 'unsupported' || st === 'missing';
+    sw.disabled = st === 'missing';
     sw.title = t(swOn ? 'sw.turnOff' : 'sw.turnOn');
     renderSession(st);
     renderInfo(st);
@@ -969,8 +992,6 @@ footer .sp { flex: 1; }
           <div class="step"><i>2</i><div>${th('step2', { name: selfName() })}</div></div>
           <div class="step"><i>3</i><div>${th('step3')}</div></div>
         </div></div>`);
-    } else if (st === 'unsupported') {
-      setHtml(body, `<div class="idle"><b>${esc(t('unsup.title'))}</b><span>${th('unsup.body')}</span></div>`);
     } else if (st === 'off' || st === 'stopped') {
       setHtml(body, `<div class="idle"><b>${esc(t('offIdle.title'))}</b><span>${th('offIdle.body')}</span></div>`);
     } else {
@@ -1006,7 +1027,6 @@ footer .sp { flex: 1; }
     setText($('keyVal'), !k ? t('key.none') : (keyShown ? k : k.replace(/[A-Za-z0-9]/g, '•')));
     setHtml($('keyEye'), icon(keyShown ? 'eye-off' : 'eye'));
     $('keyEye').title = t(keyShown ? 'info.hideKey' : 'info.showKey');
-    $('infoCard').style.opacity = st === 'unsupported' ? '.5' : '';
     $('openFolder').style.display = S.os === 'windows' ? '' : 'none';
   }
 
@@ -1152,11 +1172,13 @@ footer .sp { flex: 1; }
     if (!tab) {
       let saved = null;
       try { saved = localStorage.getItem('rd.tab'); } catch (e) {}
-      setTab(saved === 'share' || saved === 'connect' ? saved : (S.hostSupported ? 'share' : 'connect'));
+      setTab(saved === 'connect' ? saved : 'share');
     }
     renderShare();
     renderConnect();
     if ($('offModal').classList.contains('show')) paintOffText();
+    $('fitSw').classList.toggle('on', S.autoResolution);
+    $('fitSw').setAttribute('aria-checked', String(S.autoResolution));
   }
 
   window.rdUpdate = (s) => {
@@ -1197,6 +1219,14 @@ footer .sp { flex: 1; }
   $('keyOk').addEventListener('click', submitKey);
   $('keyInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitKey(); });
   document.querySelectorAll('.scrim').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) m.classList.remove('show'); }));
+  $('setBtn').addEventListener('click', () => { $('setModal').classList.add('show'); $('fitSw').focus(); });
+  $('setClose').addEventListener('click', () => { $('setModal').classList.remove('show'); $('setBtn').focus(); });
+  $('fitSw').addEventListener('click', () => {
+    if (!S) return;
+    S.autoResolution = !S.autoResolution;
+    send({ cmd: 'autoResolution', on: S.autoResolution });
+    render();
+  });
   $('directGo').addEventListener('click', () => { connect($('directAddr').value, ''); });
   $('directAddr').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect($('directAddr').value, ''); });
 

@@ -10,7 +10,9 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, RECT};
 
 use super::turn::Turn;
-use crate::types::{CaptureError, Dirty, FrameEvent, IRect};
+use crate::convert::{self, Rect, I420};
+use crate::size::Want;
+use crate::types::{CaptureError, FrameEvent, IRect};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
     D3D_FEATURE_LEVEL_11_1,
@@ -34,6 +36,13 @@ pub struct Monitor {
     /// 가상 데스크톱 좌표계에서의 위치 (물리 픽셀)
     pub rect: IRect,
     pub name: String,
+}
+
+impl Monitor {
+    /// `display` 에서 이 모니터를 가리키는 이름
+    pub fn key(&self) -> String {
+        self.name.clone()
+    }
 }
 
 fn irect(r: RECT) -> IRect {
@@ -91,9 +100,19 @@ pub struct PointerShape {
     pub data: Vec<u8>,
 }
 
-/// 캡처 시작. Windows 는 원본 크기로만 캡처한다 (축소는 변환 단계에서). 반환: (캡처, 1)
-pub fn open(m: &Monitor, _div: u32) -> Result<(Capturer, u32), String> {
-    Capturer::new(m).map(|c| (c, 1))
+/// 그림은 그대로이거나 절반으로만 줄일 수 있다 (convert.rs)
+pub const ANY_SIZE: bool = false;
+
+/// 화면은 바뀌는 대로 오므로 (고주사율 모니터면 1초에 백 번 넘게) 보내는 쪽이 간격을 맞춘다
+pub const PACED: bool = false;
+
+/// 캡처 시작. 화면은 원본 크기로 받고, 보낼 그림에 옮길 때 줄인다
+pub fn open(m: &Monitor, want: &Want) -> Result<Capturer, String> {
+    let mut c = Capturer::new(m)?;
+    let (w, h) = want.frame((c.width, c.height), ANY_SIZE);
+    c.scale = if w * 2 <= c.width { 2 } else { 1 };
+    c.picture = I420::new(w as usize, h as usize);
+    Ok(c)
 }
 
 pub struct Capturer {
@@ -110,6 +129,9 @@ pub struct Capturer {
     turned: Vec<u8>,
     full_dirty: bool,
     dirty: Vec<IRect>,
+    /// 인코더에 넘길 그림과, 화면을 몇 분의 1 로 줄였는지
+    picture: I420,
+    scale: usize,
     move_buf: Vec<DXGI_OUTDUPL_MOVE_RECT>,
     rect_buf: Vec<RECT>,
     shape_buf: Vec<u8>,
@@ -160,6 +182,8 @@ impl Capturer {
             turned: Vec::new(),
             full_dirty: true,
             dirty: Vec::new(),
+            picture: I420::default(),
+            scale: 1,
             move_buf: Vec::new(),
             rect_buf: Vec::new(),
             shape_buf: Vec::new(),
@@ -174,10 +198,63 @@ impl Capturer {
         self.latest.is_some() && (self.full_dirty || !self.dirty.is_empty())
     }
 
-    pub fn take_dirty(&mut self) -> Dirty {
-        let d = Dirty { full: self.full_dirty, rects: std::mem::take(&mut self.dirty) };
+    /// 보낼 그림의 크기
+    pub fn size(&self) -> (u32, u32) {
+        (self.picture.width as u32, self.picture.height as u32)
+    }
+
+    /// 그 그림에 담긴 화면의 픽셀 수
+    pub fn shown(&self) -> (u32, u32) {
+        let (w, h) = self.size();
+        (w * self.scale as u32, h * self.scale as u32)
+    }
+
+    /// 인코더에 넘길 그림. 바뀐 부분이 있으면 읽어서 옮긴다
+    pub fn picture(&mut self) -> Result<&I420, String> {
+        if self.has_dirty() {
+            self.refresh()?;
+        }
+        Ok(&self.picture)
+    }
+
+    fn refresh(&mut self) -> Result<(), String> {
+        let (full, rects, src) = self.plan_regions();
         self.full_dirty = false;
-        d
+        self.dirty.clear();
+        let scale = self.scale;
+        let mut img = std::mem::take(&mut self.picture);
+        let r = self.readback(full, &src, |data, pitch| {
+            for r in &rects {
+                convert::convert_rect(data, pitch, scale, &mut img, *r);
+            }
+        });
+        self.picture = img;
+        r
+    }
+
+    /// 변경 영역 → (화면 전체를 읽을지, 그림에서 고칠 곳, 화면에서 읽을 곳)
+    fn plan_regions(&self) -> (bool, Vec<Rect>, Vec<IRect>) {
+        let (fw, fh) = (self.picture.width, self.picture.height);
+        let whole = (true, vec![Rect { x0: 0, y0: 0, x1: fw, y1: fh }], Vec::new());
+        if self.full_dirty {
+            return whole;
+        }
+        let rects = self.dirty.iter();
+        let rects = rects.filter_map(|r| Rect::from_source(r.left, r.top, r.right, r.bottom, self.scale, fw, fh));
+        let rects = convert::merge_rects(rects.collect());
+        let total: usize = rects.iter().map(|r| r.area()).sum();
+        if total * 10 > fw * fh * 6 {
+            return whole;
+        }
+        let s = self.scale as i32;
+        let src = rects.iter().map(|r| IRect {
+            left: r.x0 as i32 * s,
+            top: r.y0 as i32 * s,
+            right: (r.x1 as i32 * s).min(self.width as i32),
+            bottom: (r.y1 as i32 * s).min(self.height as i32),
+        });
+        let src = src.collect();
+        (false, rects, src)
     }
 
     /// 다음 화면 변경을 최대 `timeout_ms` 동안 기다린다. 변경이 없으면 `Ok(None)`.
@@ -213,7 +290,7 @@ impl Capturer {
                 self.ensure_textures(&tex)?;
                 unsafe { self.ctx.CopyResource(self.latest.as_ref().unwrap(), &tex) };
                 self.collect_dirty(info.TotalMetadataBufferSize)?;
-                ev.image_updated = true;
+                ev.updates = info.AccumulatedFrames.max(1);
             }
         }
         if info.LastMouseUpdateTime != 0 {

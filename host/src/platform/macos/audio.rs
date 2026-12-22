@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -15,9 +16,11 @@ use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, NSObject, NSObjectP
 use objc2::{define_class, msg_send, sel, AnyThread, ClassType, DefinedClass};
 
 use miles_common::audio::{CHANNELS, SAMPLE_RATE};
+use miles_common::log;
 
-use super::capture::{describe_error, dispatch_release, sck, screen_access, shareable_content, wait_error_block};
+use super::capture::{describe_error, dispatch_release, recording_allowed, sck, shareable_content, wait_error_block};
 use super::ffi::*;
+use crate::pcm::{planes, stereo, Plane};
 
 /// SCStreamOutputType
 const OUTPUT_SCREEN: isize = 0;
@@ -36,6 +39,8 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     cv: Condvar,
+    /// 받은 소리의 형식(또는 읽지 못한 이유)을 로그에 적었음
+    noted: AtomicBool,
 }
 
 impl Shared {
@@ -43,7 +48,14 @@ impl Shared {
         if kind != OUTPUT_AUDIO || sb.is_null() || unsafe { CMSampleBufferIsValid(sb) } == 0 {
             return;
         }
-        let Some(pcm) = (unsafe { stereo_samples(sb) }) else { return };
+        let (format, pcm) = unsafe { stereo_samples(sb) };
+        if !self.noted.swap(true, Ordering::Relaxed) {
+            match &pcm {
+                Ok(_) => log!("소리 캡처: {format}"),
+                Err(e) => log!("캡처한 소리를 읽을 수 없습니다: {e} ({format})"),
+            }
+        }
+        let Ok(pcm) = pcm else { return };
         let mut st = self.state.lock().unwrap();
         st.pcm.extend(pcm);
         let extra = st.pcm.len().saturating_sub(MAX_BUFFERED);
@@ -58,13 +70,30 @@ impl Shared {
     }
 }
 
-/// CMSampleBuffer(f32 PCM) → L, R, L, R …
-unsafe fn stereo_samples(sb: *mut c_void) -> Option<Vec<f32>> {
+/// CMSampleBuffer(f32 PCM) → (형식 설명, L, R, L, R …)
+unsafe fn stereo_samples(sb: *mut c_void) -> (String, Result<Vec<f32>, String>) {
     let frames = CMSampleBufferGetNumSamples(sb).max(0) as usize;
-    let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(CMSampleBufferGetFormatDescription(sb)).as_ref()?;
-    if frames == 0 || asbd.format_flags & kAudioFormatFlagIsFloat == 0 || asbd.bits_per_channel != 32 {
-        return None;
+    let desc = CMSampleBufferGetFormatDescription(sb);
+    let f = if desc.is_null() { None } else { CMAudioFormatDescriptionGetStreamBasicDescription(desc).as_ref() };
+    let Some(f) = f else {
+        return (format!("{frames}개씩"), Err("형식 정보 없음".into()));
+    };
+    let format = format!(
+        "{:.0}Hz {}채널 {}비트, {frames}개씩, 표시 {:#x}",
+        f.sample_rate, f.channels_per_frame, f.bits_per_channel, f.format_flags
+    );
+    if f.format_flags & kAudioFormatFlagIsFloat == 0 || f.bits_per_channel != 32 {
+        return (format, Err("모르는 형식".into()));
     }
+    let pcm = from_buffer_list(sb, frames).or_else(|list| {
+        let planar = f.format_flags & kAudioFormatFlagIsNonInterleaved != 0;
+        from_data_buffer(sb, frames, f.channels_per_frame as usize, planar).map_err(|data| format!("{list}, {data}"))
+    });
+    (format, pcm)
+}
+
+/// 채널별 버퍼 목록으로 읽는다
+unsafe fn from_buffer_list(sb: *mut c_void, frames: usize) -> Result<Vec<f32>, String> {
     // 채널이 따로따로(planar) 오므로 버퍼가 여러 개일 수 있다
     let mut list = AudioBufferList { count: 0, buffers: [AudioBuffer { channels: 0, bytes: 0, data: null_mut() }; 8] };
     let mut block: *mut c_void = null_mut();
@@ -79,31 +108,41 @@ unsafe fn stereo_samples(sb: *mut c_void) -> Option<Vec<f32>> {
         &mut block,
     );
     if err != 0 {
-        return None;
+        return Err(format!("버퍼 목록 오류 {err}"));
     }
-    let channels: Vec<(&[f32], usize)> = list.buffers[..(list.count as usize).min(8)]
+    let buffers: Vec<Plane> = list.buffers[..(list.count as usize).min(8)]
         .iter()
-        .filter(|b| !b.data.is_null() && b.channels > 0)
-        .flat_map(|b| {
-            let step = b.channels as usize;
-            let all = std::slice::from_raw_parts(b.data as *const f32, b.bytes as usize / 4);
-            (0..step).map(move |c| (&all[c.min(all.len())..], step))
+        .filter(|b| !b.data.is_null())
+        .map(|b| Plane {
+            data: std::slice::from_raw_parts(b.data as *const f32, b.bytes as usize / 4),
+            channels: b.channels as usize,
         })
         .collect();
-    let mut out = Vec::with_capacity(frames * CHANNELS);
-    if let Some(&left) = channels.first() {
-        // 모노면 양쪽에 같은 소리
-        let right = *channels.get(1).unwrap_or(&left);
-        for i in 0..frames {
-            for (data, step) in [left, right] {
-                out.push(data.get(i * step).copied().unwrap_or(0.0));
-            }
-        }
-    }
+    let out = stereo(&buffers, frames);
     if !block.is_null() {
         CFRelease(block as CFTypeRef);
     }
-    (!out.is_empty()).then_some(out)
+    if out.is_empty() && frames > 0 {
+        return Err(format!("버퍼 {}개에 소리 없음", list.count));
+    }
+    Ok(out)
+}
+
+/// 채널이 모두 들어 있는 데이터 한 덩어리로 읽는다
+unsafe fn from_data_buffer(sb: *mut c_void, frames: usize, channels: usize, planar: bool) -> Result<Vec<f32>, String> {
+    let bb = CMSampleBufferGetDataBuffer(sb);
+    if bb.is_null() {
+        return Err("데이터 없음".into());
+    }
+    let mut data = vec![0f32; CMBlockBufferGetDataLength(bb) / 4];
+    let err = CMBlockBufferCopyDataBytes(bb, 0, data.len() * 4, data.as_mut_ptr().cast());
+    if err != 0 {
+        return Err(format!("데이터 읽기 오류 {err}"));
+    }
+    match stereo(&planes(&data, channels, planar), frames) {
+        out if out.is_empty() => Err(format!("데이터 {}개에 소리 없음", data.len())),
+        out => Ok(out),
+    }
 }
 
 struct OutputIvars {
@@ -165,7 +204,7 @@ impl AudioCapture {
             return Err("소리 공유는 macOS 13 이상에서 됩니다".into());
         }
         // 권한 안내는 화면 캡처 쪽에서 한다
-        if !screen_access(false) {
+        if !recording_allowed() {
             return Err("화면 및 시스템 오디오 녹음 권한이 필요합니다".into());
         }
         autoreleasepool(|_| unsafe { Self::create() })

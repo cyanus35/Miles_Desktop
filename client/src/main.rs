@@ -11,7 +11,6 @@
 //! 단축키 (macOS: Control+Option+Command, Windows: Ctrl+Alt+Win 과 함께):
 //!   F  전체 화면 전환     M  다음 모니터     S  소리 끄기/켜기     Q  종료
 
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 // Windows: 콘솔 창 없이 실행 (터미널에서 실행하면 그 터미널에 로그를 출력)
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -39,7 +38,6 @@ use crate::app::{App, ClientOptions};
 use crate::keymap::{CommandAs, KeyOptions};
 use crate::net::NetEvent;
 
-#[cfg(not(windows))]
 const CONFIG_TEMPLATE: &str = r#"# Miles Desktop 클라이언트 설정
 
 # 원격 컴퓨터 주소 (Tailscale IP 권장, 예: 100.101.102.103 또는 100.101.102.103:47800)
@@ -48,7 +46,26 @@ host = "__HOST__"
 # 접속 키 (원격 컴퓨터 Miles_Desktop_Host.conf 의 key 와 같아야 함)
 key = "__KEY__"
 
-# Command(⌘) 키: win = Windows 키 / ctrl = Ctrl 키 (⌘C·⌘V 로 복사·붙여넣기)
+__KEYBOARD__
+# 스크롤 속도 배율 (너무 빠르면 0.5 등으로)
+scroll_speed = 1.0
+
+# 텍스트 클립보드 동기화
+clipboard = true
+
+# 원격 컴퓨터의 소리 듣기 (false 면 소리를 끈 채로 시작)
+audio = true
+
+# 원격 컴퓨터의 화면이 더 크면 연결하는 동안 이 화면에 맞는 해상도로 바꿈
+# (대시보드의 설정에서 '최적 해상도 자동 선택'을 끄면 true 여도 바꾸지 않음)
+auto_resolution = true
+
+# 시작할 때 전체 화면
+fullscreen = false
+"#;
+
+#[cfg(not(windows))]
+const KEYBOARD_SETTINGS: &str = r#"# Command(⌘) 키: win = Windows 키 / ctrl = Ctrl 키 (⌘C·⌘V 로 복사·붙여넣기)
 command_key = win
 
 # 오른쪽 ⌘ 를 한/영 전환 키로 사용
@@ -56,44 +73,12 @@ right_command_hangul = true
 
 # 오른쪽 ⌥ 를 한자 키로 사용 (false 면 오른쪽 Alt)
 right_option_hanja = false
-
-# 스크롤 속도 배율 (트랙패드가 너무 빠르면 0.5 등으로)
-scroll_speed = 1.0
-
-# 텍스트 클립보드 동기화
-clipboard = true
-
-# 원격 컴퓨터의 소리 듣기 (false 면 소리를 끈 채로 시작)
-audio = true
-
-# 시작할 때 전체 화면
-fullscreen = false
 "#;
 
 #[cfg(windows)]
-const CONFIG_TEMPLATE: &str = r#"# Miles Desktop 클라이언트 설정
-
-# 원격 컴퓨터 주소 (Tailscale IP 권장, 예: 100.101.102.103 또는 100.101.102.103:47800)
-host = "__HOST__"
-
-# 접속 키 (원격 컴퓨터 Miles_Desktop_Host.conf 의 key 와 같아야 함)
-key = "__KEY__"
-
-# 창이 활성일 때 Win 키, Alt+Tab, Alt+F4 같은 시스템 단축키도 원격으로 보냄
+const KEYBOARD_SETTINGS: &str = r#"# 창이 활성일 때 Win 키, Alt+Tab, Alt+F4 같은 시스템 단축키도 원격으로 보냄
 # (false 면 내 PC 에서 동작. Ctrl+Alt+Del 은 항상 내 PC)
 capture_system_keys = true
-
-# 스크롤 속도 배율
-scroll_speed = 1.0
-
-# 텍스트 클립보드 동기화
-clipboard = true
-
-# 원격 컴퓨터의 소리 듣기 (false 면 소리를 끈 채로 시작)
-audio = true
-
-# 시작할 때 전체 화면
-fullscreen = false
 "#;
 
 #[cfg(target_os = "macos")]
@@ -146,7 +131,8 @@ fn run_setup(path: &PathBuf) -> bool {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let text = CONFIG_TEMPLATE.replace("__HOST__", &host).replace("__KEY__", &key);
+    let text =
+        CONFIG_TEMPLATE.replace("__KEYBOARD__", KEYBOARD_SETTINGS).replace("__HOST__", &host).replace("__KEY__", &key);
     match std::fs::write(path, text) {
         Ok(()) => {
             #[cfg(unix)]
@@ -183,6 +169,7 @@ fn main() {
              Miles_Desktop_Client --fullscreen     전체 화면으로 시작\n\
              Miles_Desktop_Client --mute           소리를 끈 채로 시작\n\
              Miles_Desktop_Client --view-only      보기만 (키보드/마우스를 보내지 않음)\n\
+             Miles_Desktop_Client --keep-resolution 원격 컴퓨터의 해상도를 이 화면에 맞추지 않음\n\
              Miles_Desktop_Client --stats          5초마다 수신 fps/지연 출력\n\
              Miles_Desktop_Client --state-dir DIR  상태 폴더 (대시보드가 넘겨줌)\n\
              Miles_Desktop_Client --lang ko        창 제목의 언어 (ko zh ja en ru es de fr, 기본: 상태 폴더의 ui-lang)\n\n\
@@ -239,6 +226,7 @@ fn main() {
         clipboard: cfg.bool_or("clipboard", true),
         audio: cfg.bool_or("audio", true) && !args.iter().any(|a| a == "--mute"),
         view_only: args.iter().any(|a| a == "--view-only"),
+        auto_resolution: cfg.bool_or("auto_resolution", true) && !args.iter().any(|a| a == "--keep-resolution"),
         soft: args.iter().any(|a| a == "--soft"),
         fullscreen: args.iter().any(|a| a == "--fullscreen") || cfg.bool_or("fullscreen", false),
         capture_keys: cfg.bool_or("capture_system_keys", true),

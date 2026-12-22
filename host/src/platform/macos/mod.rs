@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod capture;
 pub mod clipboard;
+pub mod display;
 mod encoder;
 mod ffi;
 pub mod input;

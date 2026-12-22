@@ -32,6 +32,10 @@ macro_rules! vcall {
     };
 }
 
+fn bps(kbps: u32) -> c_int {
+    kbps.saturating_mul(1000).min(i32::MAX as u32) as c_int
+}
+
 impl H264 {
     pub fn new(s: &EncodeSettings) -> Result<Self, EncodeError> {
         let mut enc: *mut ISVCEncoder = null_mut();
@@ -44,7 +48,7 @@ impl H264 {
 
     fn init(&mut self, width: usize, height: usize) -> Result<(), EncodeError> {
         let s = &self.settings;
-        let bps = s.bitrate_kbps.saturating_mul(1000).min(i32::MAX as u32) as c_int;
+        let bps = bps(s.bitrate_kbps);
         unsafe {
             if self.initialized {
                 vcall!(self.enc, Uninitialize);
@@ -122,16 +126,17 @@ impl H264 {
         Ok(())
     }
 
-    /// 목표 비트레이트를 실행 중에 바꾼다.
-    #[allow(dead_code)]
+    /// 인코딩하는 도중에 비트레이트를 바꾼다 (키프레임을 새로 만들지 않는다)
     pub fn set_bitrate(&mut self, kbps: u32) {
-        if !self.initialized {
-            self.settings.bitrate_kbps = kbps;
+        if kbps == self.settings.bitrate_kbps {
             return;
         }
-        let mut info = SBitrateInfo { iLayer: SPATIAL_LAYER_ALL, iBitrate: (kbps.saturating_mul(1000)).min(i32::MAX as u32) as c_int };
-        unsafe {
-            vcall!(self.enc, SetOption, ENCODER_OPTION_BITRATE, (&mut info as *mut SBitrateInfo).cast::<c_void>());
+        self.settings.bitrate_kbps = kbps;
+        if self.initialized {
+            let mut b = SBitrateInfo { iLayer: SPATIAL_LAYER_ALL, iBitrate: bps(kbps) };
+            unsafe {
+                vcall!(self.enc, SetOption, ENCODER_OPTION_BITRATE, (&mut b as *mut SBitrateInfo).cast::<c_void>());
+            }
         }
     }
 

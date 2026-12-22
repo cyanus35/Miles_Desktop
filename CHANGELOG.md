@@ -1,5 +1,39 @@
 # 변경 내역 / Changelog
 
+## 0.7.2
+
+맥을 공유할 때 느리고 불편했던 점들을 고치고, 멀리 있는 기기나 느린 회선으로 연결해도 화면이 부드럽게 움직이도록 다듬었습니다. 0.7.0과 0.7.1은 따로 공개하지 않아서, 0.6.1 뒤로 바뀐 것을 여기에 모두 적었습니다.
+
+- "최적 해상도 자동 선택"이 생겼습니다. 상대 화면이 지금 쓰는 기기의 화면보다 크면, 연결해 있는 동안 상대 화면의 해상도를 이쪽에 맞게 낮춥니다. 글자가 더 크고 또렷하게 보이고, 연결을 끝내면 몇 초 뒤에 원래 해상도로 돌아갑니다. 두 기기 모두 0.7.2로 올리면 알아서 동작합니다.
+- 해상도가 바뀌는 게 싫다면 대시보드 오른쪽 위에 새로 생긴 톱니바퀴 버튼에서 끄세요. 두 기기 중 한쪽에서만 꺼도 됩니다.
+- 맥을 공유할 때 화면이 훨씬 부드럽게 움직입니다. 지금까지는 화면이 조금만 바뀌어도 전체를 새로 보내고 있어서, 사양이 낮은 맥에서 특히 느렸습니다.
+- 윈도우에서 맥에 연결했을 때 Ctrl+C, Ctrl+V 같은 단축키가 듣지 않던 문제를 고쳤습니다. 이제 손에 익은 윈도우 단축키를 그대로 누르면 됩니다. 어떤 키가 어떻게 바뀌는지는 README의 "윈도우에서 맥을 쓸 때"에 있습니다.
+- 맥에서 나는 소리가 상대 기기에서 들리지 않던 문제를 고쳤습니다.
+- 맥을 공유하는 동안 Dock에 Miles Desktop 아이콘이 하나 더 나타나 계속 튀어 오를 수 있던 문제를 고쳤습니다.
+- 인터넷으로 멀리 있는 기기에 연결해도 화면이 부드럽게 움직입니다. 지금까지는 거리가 멀수록 1초에 넘어오는 장수가 크게 줄었습니다.
+- 회선이 느리면 화면이 1초에 몇 장씩만 넘어오던 문제를 고쳤습니다. 이제는 화질을 조금 낮춰서 움직임을 지키고, 회선에 여유가 생기면 화질을 다시 올립니다.
+- 윈도우에서 원격 창을 작게 줄여도 글자가 또렷하게 보입니다.
+- 공유 쪽 로그의 `영상:` 줄에 1초에 몇 장을 보냈는지, 회선이 얼마나 멈춰 있었는지가 나옵니다. 화면이 느리거나 자주 멈칫할 때 이유를 찾기 쉬워졌습니다.
+- 맥의 설정 파일에 있던 `ctrl_as_command`는 `windows_shortcuts`로 바뀌었습니다. 키를 예전처럼 받고 싶다면 `windows_shortcuts = false`로 두세요.
+- 쓰지 않는 코드와 겹치는 코드를 정리했습니다.
+- 0.5, 0.6 버전과도 그대로 연결됩니다. 다만 맥에서 다른 맥을 쓴다면 두 기기 모두 0.7.2로 올려 주세요. 공유하는 맥만 올리면 control이 ⌘로 바뀌어 전달됩니다.
+
+This release fixes what made sharing a Mac slow and awkward, and keeps the picture smooth when the other device is far away or the connection is slow. 0.7.0 and 0.7.1 were never published, so this covers everything since 0.6.1.
+
+- New: "Choose the best resolution automatically". If the other device has a bigger screen than yours, its resolution is lowered to match while you're connected, so text is bigger and sharper. A few seconds after you disconnect, the original resolution comes back. Once both devices run 0.7.2, it works by itself.
+- If you'd rather keep the resolution as it is, turn it off with the new gear button at the top right of the dashboard. Doing so on either device is enough.
+- A shared Mac's screen moves much more smoothly. Until now the whole screen was sent again for every small change, which was especially slow on older Macs.
+- Shortcuts like Ctrl+C and Ctrl+V now work when you use a Mac from Windows. Just press the Windows shortcuts you already know. The README lists what each key turns into under "Using a Mac from Windows".
+- Fixed sound from a shared Mac not being heard on the other device.
+- Fixed a second Miles Desktop icon that could show up and keep bouncing in the Dock while a Mac was being shared.
+- The picture stays smooth when the other device is far away. Until now, the farther away it was, the fewer frames got through.
+- Fixed only a few frames per second getting through on a slow connection. The picture quality now drops a little to keep things moving, and comes back when the connection allows it.
+- Windows: text stays sharp when you make the remote window smaller.
+- The `영상:` lines in the sharing log show how many frames per second were sent and how long the connection stood still, which makes it easier to see why the picture is slow or keeps freezing.
+- The Mac setting `ctrl_as_command` is now `windows_shortcuts`. If you want keys sent the way they were before, set `windows_shortcuts = false`.
+- Cleaned up unused and duplicated code.
+- 0.7.2 still connects to 0.5 and 0.6. If you use one Mac from another, update both. If only the shared one is updated, Control arrives as Command.
+
 ## 0.6.1
 
 새 기능은 없고, 0.6.0을 쓰면서 불편했던 점들을 고쳤습니다.

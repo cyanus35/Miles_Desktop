@@ -118,6 +118,9 @@ impl Injector {
     }
 
     /// 호스트의 Caps Lock 상태를 `on` 으로 맞춘다.
+    /// 맥에서 접속했는지: 윈도우에서는 어느 기기든 키를 자리 그대로 받는다
+    pub fn set_client_mac(&mut self, _mac: bool) {}
+
     pub fn caps_lock(&mut self, on: bool) {
         let current = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
         if current != on {

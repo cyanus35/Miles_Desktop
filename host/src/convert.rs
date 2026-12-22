@@ -3,6 +3,7 @@
 //! 변경된 영역만 변환해 기존 I420 버퍼에 덮어쓰므로, 터미널 타이핑처럼
 //! 작은 변화는 거의 비용이 들지 않는다. 한 번에 많은 픽셀을 계산하는 명령(AVX2)이 있으면 그것을 쓴다.
 
+#[derive(Default)]
 pub struct I420 {
     pub width: usize,
     pub height: usize,
@@ -160,14 +161,6 @@ mod avx2 {
     }
 }
 
-/// 한 번에 많은 픽셀을 계산하는 명령(AVX2)을 이 CPU 에서 쓸 수 있는지
-fn has_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return is_x86_feature_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
-}
-
 /// 원본 두 줄 → Y 두 줄과 U·V 한 줄. `fast` = AVX2 를 쓸 수 있음
 fn two_rows(fast: bool, s0: &[u8], s1: &[u8], y0: &mut [u8], y1: &mut [u8], u: &mut [u8], v: &mut [u8]) {
     let n = match fast {
@@ -230,7 +223,7 @@ fn convert_band(
 
 /// `rect` 영역을 변환한다.
 pub fn convert_rect(src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect: Rect) {
-    convert_with(has_avx2(), src, pitch, scale, dst, rect);
+    convert_with(miles_common::has_avx2(), src, pitch, scale, dst, rect);
 }
 
 fn convert_with(fast: bool, src: &[u8], pitch: usize, scale: usize, dst: &mut I420, rect: Rect) {
@@ -383,7 +376,7 @@ mod tests {
         ] {
             let mut want = I420::new(w, h);
             plain(&src, pitch, &mut want, rect);
-            for fast in [false, has_avx2()] {
+            for fast in [false, miles_common::has_avx2()] {
                 let mut got = I420::new(w, h);
                 convert_with(fast, &src, pitch, 1, &mut got, rect);
                 assert!(got.y == want.y && got.u == want.u && got.v == want.v, "{rect:?} fast={fast}");
@@ -410,7 +403,7 @@ mod tests {
         for rect in [Rect { x0: 0, y0: 0, x1: dw, y1: dh }, Rect { x0: 6, y0: 2, x1: 6 + 46, y1: 12 }] {
             let mut want = I420::new(dw, dh);
             plain(&small, dw * 4, &mut want, rect);
-            for fast in [false, has_avx2()] {
+            for fast in [false, miles_common::has_avx2()] {
                 let mut got = I420::new(dw, dh);
                 convert_with(fast, &src, pitch, 2, &mut got, rect);
                 assert!(got.y == want.y && got.u == want.u && got.v == want.v, "{rect:?} fast={fast}");

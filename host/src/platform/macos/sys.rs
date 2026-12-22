@@ -1,4 +1,4 @@
-//! macOS 시스템 기능: 권한 확인(화면 기록, 손쉬운 사용), 절전 방지(caffeinate), 상태 폴더 등.
+//! macOS 시스템 기능: 권한 확인(화면 기록, 손쉬운 사용), 절전 방지(caffeinate), 중복 실행 확인 등.
 
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
@@ -10,16 +10,29 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
 
+use miles_common::presence::default_state_dir;
+
 use super::ffi::*;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
+    /// `psn`: 프로세스 번호의 위, 아래 32비트
+    fn TransformProcessType(psn: *const [u32; 2], state: u32) -> i32;
 }
 
-/// 프로그램 시작 시 한 번: App Nap 으로 타이머가 늦어지지 않게 한다
+/// Dock 에 나오지 않는 백그라운드 프로그램이라고 시스템에 알린다. 앱 번들 안에 있는 프로그램이라,
+/// 알리지 않으면 화면을 보내는 동안 Dock 에 같은 아이콘이 하나 더 생겨서 계속 튀어 오른다
+fn hide_from_dock() {
+    const CURRENT_PROCESS: [u32; 2] = [0, 2];
+    const UI_ELEMENT: u32 = 4;
+    unsafe { TransformProcessType(&CURRENT_PROCESS, UI_ELEMENT) };
+}
+
+/// 프로그램 시작 시 한 번: Dock 아이콘을 없애고, App Nap 으로 타이머가 늦어지지 않게 한다
 pub fn init_process() {
+    hide_from_dock();
     autoreleasepool(|_| {
         let Some(cls) = AnyClass::get(c"NSProcessInfo") else { return };
         let info: Option<Retained<AnyObject>> = unsafe { msg_send![cls, processInfo] };
@@ -73,12 +86,6 @@ impl Drop for KeepAwake {
             let _ = c.wait();
         }
     }
-}
-
-/// ~/Library/Application Support/Miles_Desktop
-pub fn default_state_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library").join("Application Support").join("Miles_Desktop")
 }
 
 /// 기본 설정 파일: 상태 폴더 (앱 번들 안에는 쓰지 않는다)
@@ -147,6 +154,31 @@ pub fn permission_warnings() -> Vec<String> {
     w
 }
 
+/// 맨 앞에 있는 앱의 번들 이름 (예: com.apple.Terminal).
+/// NSWorkspace 의 frontmostApplication 은 실행 루프가 없는 프로그램에서는 바뀌지 않아서, 맨 위에 있는 창의 주인을 찾는다
+pub fn front_app() -> Option<String> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 1 << 4;
+    autoreleasepool(|_| unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return None;
+        }
+        // 위에 있는 창부터 차례로 들어 있다. 층(layer) 0 = 보통 창 (메뉴 막대나 Dock 은 더 높은 층)
+        let owner = (0..CFArrayGetCount(list)).find_map(|i| {
+            let window = CFArrayGetValueAtIndex(list, i);
+            let number = |key| cf_number_i64(CFDictionaryGetValue(window, key));
+            number(kCGWindowOwnerPID).filter(|_| number(kCGWindowLayer) == Some(0))
+        });
+        CFRelease(list);
+        let cls = AnyClass::get(c"NSRunningApplication")?;
+        let app: Option<Retained<AnyObject>> =
+            msg_send![cls, runningApplicationWithProcessIdentifier: owner? as i32];
+        let id: Option<Retained<NSString>> = msg_send![&app?, bundleIdentifier];
+        id.map(|s| s.to_string())
+    })
+}
+
 /// 시스템 설정 > 일반 > 공유 에 보이는 컴퓨터 이름
 pub fn host_name() -> String {
     Command::new("scutil")
@@ -157,19 +189,6 @@ pub fn host_name() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Mac".into())
-}
-
-pub fn tailscale_command() -> Option<Command> {
-    let app = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    if app.exists() {
-        return Some(Command::new(app));
-    }
-    for p in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
-        if std::path::Path::new(p).exists() {
-            return Some(Command::new(p));
-        }
-    }
-    None
 }
 
 /// 로그(launchd 가 덧붙이기 모드로 연 표준 출력)가 너무 커지면 마지막 부분만 .old.log 로 남기고 비운다.

@@ -10,6 +10,10 @@ Use the PC in the other room from your laptop, or drive a Windows machine from y
 The same app works in both directions. You can share this device so your other devices can connect to it, or connect out to one of them.
 It only sends what you actually need: the screen and sound, keyboard, mouse and text clipboard. Keeping it to that is what keeps it light.
 
+<img src="docs/images/main-en.jpg" alt="An office PC's screen open in a window on a laptop">
+
+<sub>Using an office PC from a laptop. All pictures here were taken on virtual machines, and the device names and addresses are made up.</sub>
+
 - Runs on Windows 10/11 and macOS (Intel and Apple silicon), in any combination: Windows to Windows, Mac to Mac, or across.
 - Only the parts of the screen that change are sent, so an idle screen costs almost nothing.
 - Every connection is encrypted with an access key.
@@ -48,6 +52,9 @@ Run setup.exe and follow along. You'll be asked about two options:
 - **Do not sleep while plugged in**: keeps the PC awake while you use it remotely.
 
 The first install creates an access key. You'll find it, with a copy button, on the **Share this device** tab.
+That's also where you can see who is connected and how well the picture is getting through.
+
+<img src="docs/images/share-en.png" width="760" alt="The Share this device tab, with the connected device and the connection info">
 
 To update, just run the newer setup.exe. Your access key and settings stay put.
 To remove the app, go to **Settings → Apps → Installed apps** and uninstall Miles Desktop.
@@ -83,7 +90,9 @@ bash build-mac.sh
 ```
 
 If the Xcode command line tools are missing, macOS offers to install them. Run the same command again afterwards. If Rust is missing, the script installs it for you.
-When it's done, you'll have `~/Applications/Miles Desktop.app`, and it opens right away.
+When it's done, you'll have `~/Applications/Miles Desktop.app`, and it opens right away. It works just like it does on Windows.
+
+<img src="docs/images/mac-en.jpg" alt="Another Mac's screen open in a window on a Mac">
 
 To share your Mac, turn on the **Share this device** switch and allow the two permissions macOS asks for:
 
@@ -103,6 +112,8 @@ Rebuilding the app sometimes resets these permissions. If that happens, remove t
 1. On the **Connect to a device** tab, click **Connect** next to the device you want. If it's not in the list, enter its address at the bottom.
 2. The first time, enter the other device's access key. Save it and you won't be asked again.
 3. The remote screen opens in its own window.
+
+<img src="docs/images/connect-en.png" width="760" alt="The Connect to a device tab, with your devices and the open connection">
 
 Only one person can control a device at a time. If someone is already using it, you wait, and you're connected automatically once they're done.
 A device that's being controlled can't connect out at the same time. Two devices controlling each other would show screens inside screens forever.
@@ -134,6 +145,28 @@ Keys are sent by their position on the keyboard, so whatever input source your M
 Shortcuts the Mac grabs first, like Command+Tab and Command+Space, don't reach Windows.
 If you'd rather copy and paste with Command+C and Command+V, put `command_key = ctrl` in `client.conf`.
 
+### Using a Mac from Windows
+
+Just use the Windows shortcuts you already know. Press Ctrl+C, for example, and the Mac gets Command+C. The keys map like this:
+
+| Windows | Mac |
+|---|---|
+| Ctrl + another key | Command + that key (copy and paste with Ctrl+C / Ctrl+V as usual) |
+| Ctrl + Left / Right / Backspace / Delete | Move or delete word by word |
+| Ctrl + Home / End | Start / end of the text |
+| Ctrl + Y | Redo (Shift+Command+Z) |
+| Ctrl + Tab | Next tab (Control+Tab) |
+| Alt + Tab | Switch apps (Command+Tab) |
+| Alt | Option |
+| Win | Command |
+| Right Ctrl | Control |
+| Korean/English key | Control+Space (previous input source) |
+
+In a terminal, Ctrl+C stops the running command, so it stays as it is there. Copy with Ctrl+Shift+C and paste with Ctrl+V instead.
+Terminals built into a code editor aren't recognized. To stop a command there, press the right Ctrl with C.
+
+If you'd rather have every key sent as it is (Ctrl as Control), put `windows_shortcuts = false` in `Miles_Desktop_Host.conf` on the Mac.
+
 ### Using Windows from Windows
 
 While the remote window is in front, keys like Win, Alt+Tab and Alt+F4 go to the other PC. Ctrl+Alt+Del always stays on your own PC.
@@ -148,6 +181,14 @@ The microphone is never sent.
 ### Clipboard
 
 Text can be copied and pasted in both directions. Text you copy locally is passed to the other side when you click into the remote window.
+
+### Automatic resolution
+
+If the other device has a bigger screen than the one you're using, its resolution is lowered to match yours while you're connected.
+You're no longer looking at a large screen squeezed into a small one, so text is bigger and sharper. A few seconds after you disconnect, the original resolution comes back.
+
+There's nothing to turn on, as long as both devices run 0.7.2 or later. If the other screen is smaller, or has no resolution that fits, nothing changes.
+Rather keep the resolution as it is? Click the gear button at the top right of the dashboard and turn off **Choose the best resolution automatically**. Turning it off on either device is enough.
 
 ### If the text looks small
 
@@ -164,12 +205,12 @@ The defaults work fine for most people, but you can tune things in the config fi
 | `listen` | `0.0.0.0:47800` | Address and port to accept connections on |
 | `key` | generated | The access key. Make a new one with `Miles_Desktop_Host --new-key` |
 | `max_fps` | `60` | Frame rate limit |
-| `bitrate_kbps` | `20000` | Picture quality. Try around `8000` on a slow connection |
-| `downscale` | `auto` | Scaling. `auto` halves the picture only on 4K or larger screens |
+| `bitrate_kbps` | `20000` | Highest picture quality. On a slow connection it goes lower on its own |
+| `downscale` | `auto` | Shrinking the picture. On a Mac, `auto` goes down to the size of the other device's monitor; on Windows it halves screens of 4K or larger. `off` never shrinks it |
 | `audio` | `true` | Send this device's sound |
 | `audio_kbps` | `128` | Sound quality |
 | `clipboard` | `true` | Clipboard sync |
-| `ctrl_as_command` | `false` | (Mac) treat the other side's Ctrl as Command |
+| `windows_shortcuts` | `true` | (Mac) turn shortcuts like Ctrl+C from a Windows PC into the Mac's own |
 
 Changes take effect when sharing restarts. Signing out and back in also works.
 
@@ -182,6 +223,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 | `capture_system_keys` | `true` | (Windows) send Win, Alt+Tab and similar keys to the other PC |
 | `scroll_speed` | `1.0` | Scroll speed |
 | `audio` | `true` | Play the other device's sound. `false` starts muted |
+| `auto_resolution` | `true` | Match the other screen's resolution to this device. If it's turned off in the dashboard, `true` here has no effect |
 | `fullscreen` | `false` | Start in full screen |
 
 ## Troubleshooting
@@ -190,6 +232,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 - **Timed out**: make sure Tailscale is running on both devices. With the portable version, Windows Firewall may be blocking it.
 - **Authentication failed**: double-check the access key. After five wrong tries in a row, connections are blocked for a minute.
 - **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt.
+- **The picture keeps freezing for a moment**: usually Wi-Fi dropping out briefly. Connecting even one of the two devices to the router with a cable helps a lot. The sharing log shows how much time was lost this way: look for `회선 멈춤` at the end of the `영상:` lines.
 - **Typing doesn't work in some windows**: those windows run as administrator. Using the installer on the shared PC fixes this.
 - **No sound**: if the window title says "Muted", press the **S** shortcut. Also check that both devices run 0.6.0 or later, and that a Mac sending sound is on macOS 13 or later.
 - **"No route to host" on a Mac**: allow Miles Desktop under **System Settings → Privacy & Security → Local Network**.
