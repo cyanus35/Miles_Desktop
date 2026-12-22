@@ -97,6 +97,7 @@ impl NetHandle {
             t: self.epoch.elapsed().as_micros() as u64,
             audio: self.audio(),
             screen: ((s >> 16) as u16, s as u16),
+            mac: cfg!(target_os = "macos"),
         }
     }
 

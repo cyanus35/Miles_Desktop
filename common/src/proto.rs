@@ -35,8 +35,9 @@ pub enum ClientMsg {
     NextMonitor,
     /// `audio` = 지금 소리를 받을 수 있음 (꺼 두었거나 소리를 모르는 예전 클라이언트면 false).
     /// `screen` = 클라이언트 창이 있는 모니터의 크기(픽셀). 호스트가 해상도를 여기에 맞춘다. (0, 0) 이면 맞추지 않음.
-    /// 각각 0.6.0, 0.7.0 에서 뒤에 덧붙인 값: 예전 호스트는 남는 바이트를 무시하고, 예전 클라이언트는 보내지 않는다.
-    Ping { t: u64, audio: bool, screen: (u16, u16) },
+    /// `mac` = 클라이언트가 맥. 맥 호스트는 맥이 아닌 기기의 단축키를 맥의 단축키로 바꾼다.
+    /// 각각 0.6.0, 0.7.0, 0.7.1 에서 뒤에 덧붙인 값: 예전 호스트는 남는 바이트를 무시하고, 예전 클라이언트는 보내지 않는다.
+    Ping { t: u64, audio: bool, screen: (u16, u16), mac: bool },
 }
 
 /// 호스트 → 클라이언트
@@ -174,8 +175,8 @@ impl ClientMsg {
             ClientMsg::RequestKeyframe => Enc::new(0x09, 0).done(),
             ClientMsg::Clipboard { text } => Enc::new(0x0A, text.len() + 4).str(text).done(),
             ClientMsg::NextMonitor => Enc::new(0x0B, 0).done(),
-            ClientMsg::Ping { t, audio, screen } => {
-                Enc::new(0x0C, 13).u64(*t).bool(*audio).u16(screen.0).u16(screen.1).done()
+            ClientMsg::Ping { t, audio, screen, mac } => {
+                Enc::new(0x0C, 14).u64(*t).bool(*audio).u16(screen.0).u16(screen.1).bool(*mac).done()
             }
         }
     }
@@ -199,6 +200,7 @@ impl ClientMsg {
                 t: d.u64()?,
                 audio: d.bool().unwrap_or(false),
                 screen: (d.u16().unwrap_or(0), d.u16().unwrap_or(0)),
+                mac: d.bool().unwrap_or(false),
             },
             _ => return Err(DecodeError("unknown client message")),
         })
@@ -314,8 +316,8 @@ mod tests {
             ClientMsg::RequestKeyframe,
             ClientMsg::Clipboard { text: "안녕 hello\n".into() },
             ClientMsg::NextMonitor,
-            ClientMsg::Ping { t: u64::MAX - 3, audio: true, screen: (1680, 1050) },
-            ClientMsg::Ping { t: 1, audio: false, screen: (0, 0) },
+            ClientMsg::Ping { t: u64::MAX - 3, audio: true, screen: (1680, 1050), mac: true },
+            ClientMsg::Ping { t: 1, audio: false, screen: (0, 0), mac: false },
         ];
         for m in msgs {
             assert_eq!(ClientMsg::decode(&m.encode()).unwrap(), m);
@@ -341,14 +343,15 @@ mod tests {
         }
     }
 
-    /// 0.5.x 는 핑을 태그 + u64 로만, 0.6.x 는 소리 표시까지만 보낸다
+    /// 0.5.x 는 핑을 태그 + u64 로만, 0.6.x 는 소리 표시까지, 0.7.0 은 화면 크기까지만 보낸다
     #[test]
     fn ping_from_older_versions() {
-        let b = ClientMsg::Ping { t: 7, audio: true, screen: (1680, 1050) }.encode();
+        let b = ClientMsg::Ping { t: 7, audio: true, screen: (1680, 1050), mac: true }.encode();
         let old = |len: usize| ClientMsg::decode(&b[..len]).unwrap();
-        assert_eq!(old(9), ClientMsg::Ping { t: 7, audio: false, screen: (0, 0) });
-        assert_eq!(old(10), ClientMsg::Ping { t: 7, audio: true, screen: (0, 0) });
-        assert_eq!(b.len(), 14);
+        assert_eq!(old(9), ClientMsg::Ping { t: 7, audio: false, screen: (0, 0), mac: false });
+        assert_eq!(old(10), ClientMsg::Ping { t: 7, audio: true, screen: (0, 0), mac: false });
+        assert_eq!(old(14), ClientMsg::Ping { t: 7, audio: true, screen: (1680, 1050), mac: false });
+        assert_eq!(b.len(), 15);
     }
 
     #[test]

@@ -143,6 +143,31 @@ pub fn permission_warnings() -> Vec<String> {
     w
 }
 
+/// 맨 앞에 있는 앱의 번들 이름 (예: com.apple.Terminal).
+/// NSWorkspace 의 frontmostApplication 은 실행 루프가 없는 프로그램에서는 바뀌지 않아서, 맨 위에 있는 창의 주인을 찾는다
+pub fn front_app() -> Option<String> {
+    const ON_SCREEN_ONLY: u32 = 1;
+    const EXCLUDE_DESKTOP: u32 = 1 << 4;
+    autoreleasepool(|_| unsafe {
+        let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return None;
+        }
+        // 위에 있는 창부터 차례로 들어 있다. 층(layer) 0 = 보통 창 (메뉴 막대나 Dock 은 더 높은 층)
+        let owner = (0..CFArrayGetCount(list)).find_map(|i| {
+            let window = CFArrayGetValueAtIndex(list, i);
+            let number = |key| cf_number_i64(CFDictionaryGetValue(window, key));
+            number(kCGWindowOwnerPID).filter(|_| number(kCGWindowLayer) == Some(0))
+        });
+        CFRelease(list);
+        let cls = AnyClass::get(c"NSRunningApplication")?;
+        let app: Option<Retained<AnyObject>> =
+            msg_send![cls, runningApplicationWithProcessIdentifier: owner? as i32];
+        let id: Option<Retained<NSString>> = msg_send![&app?, bundleIdentifier];
+        id.map(|s| s.to_string())
+    })
+}
+
 /// 시스템 설정 > 일반 > 공유 에 보이는 컴퓨터 이름
 pub fn host_name() -> String {
     Command::new("scutil")

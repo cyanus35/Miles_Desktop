@@ -1,5 +1,25 @@
 # 변경 내역 / Changelog
 
+## 0.7.1
+
+맥을 공유할 때 불편했던 점들을 고쳤습니다.
+
+- 맥의 화면이 훨씬 부드럽게 움직입니다. 지금까지는 화면이 조금만 바뀌어도 전체를 새로 보내고 있어서, 사양이 낮은 맥에서 특히 느렸습니다.
+- 윈도우에서 맥에 연결했을 때 Ctrl+C, Ctrl+V 같은 단축키가 듣지 않던 문제를 고쳤습니다. 이제 손에 익은 윈도우 단축키를 그대로 누르면 됩니다. 자세한 내용은 README의 "윈도우에서 맥을 쓸 때"에 있습니다.
+- 맥에서 나는 소리가 상대 기기에서 들리지 않던 문제를 고쳤습니다.
+- 회선이 느려지면 화질을 잠시 낮춰서 화면이 밀리지 않게 하고, 여유가 생기면 다시 올립니다. 윈도우와 맥 모두 그렇습니다.
+- 맥의 설정 파일에 있던 `ctrl_as_command`는 `windows_shortcuts`로 바뀌었습니다. 키를 예전처럼 받고 싶다면 `windows_shortcuts = false`로 두세요.
+- 0.5부터 0.7.0까지의 버전과도 그대로 연결됩니다. 다만 맥에서 다른 맥을 쓴다면 두 기기 모두 0.7.1로 올려 주세요. 공유하는 맥만 올리면 control이 ⌘로 바뀌어 전달됩니다.
+
+This one is about sharing a Mac.
+
+- A shared Mac's screen moves much more smoothly. Until now the whole screen was sent again for every small change, which was especially slow on older Macs.
+- Shortcuts like Ctrl+C and Ctrl+V now work when you use a Mac from Windows. Just press the Windows shortcuts you already know. The README has the details under "Using a Mac from Windows".
+- Fixed sound from a shared Mac not being heard on the other device.
+- When the connection gets slow, the picture quality drops for a while so the screen keeps up, then comes back. This works on both Windows and Mac.
+- The Mac setting `ctrl_as_command` is now `windows_shortcuts`. If you want keys sent the way they were before, set `windows_shortcuts = false`.
+- 0.7.1 still connects to 0.5 through 0.7.0. If you use one Mac from another, update both. If only the shared one is updated, Control arrives as Command.
+
 ## 0.7.0
 
 - "최적 해상도 자동 선택"이 생겼습니다. 상대 화면이 지금 쓰는 기기의 화면보다 크면, 연결해 있는 동안 상대 화면의 해상도를 이쪽에 맞게 낮춥니다. 글자가 더 크고 또렷하게 보이고, 연결을 끝내면 몇 초 뒤에 원래 해상도로 돌아갑니다. 윈도우와 맥 어느 조합이든 됩니다.

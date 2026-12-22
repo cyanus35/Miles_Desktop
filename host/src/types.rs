@@ -39,8 +39,10 @@ pub fn bounding(rects: impl IntoIterator<Item = IRect>) -> IRect {
 /// 프레임 좌표 → 데스크톱 좌표 변환 정보.
 #[derive(Clone, Copy, Debug)]
 pub struct Mapping {
-    /// 축소 배율 (1 또는 2)
-    pub scale: u32,
+    /// 보내는 그림의 크기
+    pub frame: (u32, u32),
+    /// 그 그림에 담긴 화면의 픽셀 수
+    pub shown: (u32, u32),
     /// 캡처 중인 모니터 (가상 데스크톱 좌표, 캡처 픽셀 단위)
     pub monitor: IRect,
     /// 전체 가상 데스크톱 (Windows 정규화 좌표용)
@@ -51,12 +53,14 @@ pub struct Mapping {
 impl Mapping {
     /// 프레임 좌표 → 가상 데스크톱 좌표 (캡처 픽셀 단위)
     pub fn to_desktop(&self, x: u16, y: u16) -> (i32, i32) {
-        let s = self.scale as i64;
-        let mw = (self.monitor.width()).max(1) as i64;
-        let mh = (self.monitor.height()).max(1) as i64;
-        let px = ((x as i64) * s + s / 2).clamp(0, mw - 1) + self.monitor.left as i64;
-        let py = ((y as i64) * s + s / 2).clamp(0, mh - 1) + self.monitor.top as i64;
-        (px as i32, py as i32)
+        // 그림의 한 픽셀이 차지하는 자리의 가운데
+        let at = |v: u16, shown: u32, frame: u32, len: i32| {
+            let p = (v as i64 * 2 + 1) * shown as i64 / (frame.max(1) as i64 * 2);
+            p.clamp(0, len.max(1) as i64 - 1) as i32
+        };
+        let px = at(x, self.shown.0, self.frame.0, self.monitor.width());
+        let py = at(y, self.shown.1, self.frame.1, self.monitor.height());
+        (px + self.monitor.left, py + self.monitor.top)
     }
 
     /// 프레임 좌표 → 0..65535 정규화된 가상 데스크톱 좌표 (Windows SendInput 용)
@@ -119,12 +123,6 @@ pub struct FrameEvent {
     pub shape: Option<CursorImage>,
 }
 
-/// 인코딩 전에 읽어올 변경 영역 (캡처 픽셀 좌표).
-pub struct Dirty {
-    pub full: bool,
-    pub rects: Vec<IRect>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +130,7 @@ mod tests {
     #[test]
     fn normalize_single_monitor() {
         let r = IRect { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let m = Mapping { scale: 1, monitor: r, virt: r };
+        let m = Mapping { frame: (1920, 1080), shown: (1920, 1080), monitor: r, virt: r };
         assert_eq!(m.normalize(0, 0), (0, 0));
         assert_eq!(m.normalize(1919, 1079), (65535, 65535));
         let (x, _) = m.normalize(960, 0);
@@ -143,7 +141,7 @@ mod tests {
     fn normalize_second_monitor() {
         let mon = IRect { left: 1920, top: 0, right: 3840, bottom: 1080 };
         let virt = IRect { left: 0, top: 0, right: 3840, bottom: 1080 };
-        let m = Mapping { scale: 1, monitor: mon, virt };
+        let m = Mapping { frame: (1920, 1080), shown: (1920, 1080), monitor: mon, virt };
         let (x, _) = m.normalize(0, 0);
         assert!((x - 32776).abs() < 30, "{x}");
     }
@@ -151,9 +149,22 @@ mod tests {
     #[test]
     fn to_desktop_scaled() {
         let mon = IRect { left: -1920, top: 0, right: 0, bottom: 1080 };
-        let m = Mapping { scale: 2, monitor: mon, virt: mon };
+        let m = Mapping { frame: (960, 540), shown: (1920, 1080), monitor: mon, virt: mon };
         assert_eq!(m.to_desktop(0, 0), (-1919, 1));
         assert_eq!(m.to_desktop(959, 539), (-1, 1079));
+        // 그림보다 바깥이면 화면의 끝
+        assert_eq!(m.to_desktop(5000, 5000), (-1, 1079));
+    }
+
+    #[test]
+    fn to_desktop_any_ratio() {
+        let mon = IRect { left: 100, top: 0, right: 3124, bottom: 1890 };
+        let m = Mapping { frame: (1728, 1080), shown: (3024, 1890), monitor: mon, virt: mon };
+        assert_eq!(m.to_desktop(0, 0), (100, 0));
+        assert_eq!(m.to_desktop(864, 540), (100 + 1512, 945));
+        assert_eq!(m.to_desktop(1727, 1079), (100 + 3023, 1889));
+        // 이웃한 픽셀은 늘 다른 자리를 가리킨다
+        assert!((1..1728).all(|x| m.to_desktop(x, 0).0 > m.to_desktop(x - 1, 0).0));
     }
 
     #[test]

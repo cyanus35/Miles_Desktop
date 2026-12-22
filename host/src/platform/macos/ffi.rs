@@ -99,6 +99,8 @@ pub struct AudioStreamBasicDescription {
 }
 
 pub const kAudioFormatFlagIsFloat: u32 = 1;
+/// 채널마다 데이터가 따로 있음 (planar)
+pub const kAudioFormatFlagIsNonInterleaved: u32 = 1 << 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -124,6 +126,14 @@ unsafe impl Encode for CMSampleBufferRef {
     const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("opaqueCMSampleBuffer", &[]));
 }
 
+/// CFStringRef 인자 (`^{__CFString=}`)
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct CFStringArg(pub CFStringRef);
+unsafe impl Encode for CFStringArg {
+    const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__CFString", &[]));
+}
+
 /// CGImageRef 반환값 (`^{CGImage=}`)
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -139,6 +149,9 @@ pub struct CGEventPtr(pub CGEventRef);
 unsafe impl Encode for CGEventPtr {
     const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
 }
+
+/// kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange (NV12, 제한 범위)
+pub const NV12: u32 = u32::from_be_bytes(*b"420v");
 
 pub const kCFNumberSInt32Type: isize = 3;
 pub const kCFNumberSInt64Type: isize = 4;
@@ -187,7 +200,10 @@ extern "C" {
     pub fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     pub fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
     pub fn CGDisplayModeRelease(mode: CFTypeRef);
-    pub fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
+
+    pub fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+    pub static kCGWindowLayer: CFStringRef;
+    pub static kCGWindowOwnerPID: CFStringRef;
 
     pub fn CGPreflightScreenCaptureAccess() -> bool;
     pub fn CGRequestScreenCaptureAccess() -> bool;
@@ -227,30 +243,9 @@ extern "C" {
 
 #[link(name = "CoreVideo", kind = "framework")]
 extern "C" {
-    pub fn CVPixelBufferLockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
-    pub fn CVPixelBufferUnlockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
-    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetHeight(pb: CVPixelBufferRef) -> usize;
-    pub fn CVPixelBufferGetPixelFormatType(pb: CVPixelBufferRef) -> u32;
-    pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetHeightOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferPoolCreatePixelBuffer(alloc: CFTypeRef, pool: CFTypeRef, out: *mut CVPixelBufferRef) -> i32;
-    pub fn CVPixelBufferCreate(
-        alloc: CFTypeRef,
-        width: usize,
-        height: usize,
-        format: u32,
-        attrs: CFDictionaryRef,
-        out: *mut CVPixelBufferRef,
-    ) -> i32;
-    pub fn CVPixelBufferRelease(pb: CVPixelBufferRef);
-    pub static kCVPixelBufferPixelFormatTypeKey: CFStringRef;
-    pub static kCVPixelBufferWidthKey: CFStringRef;
-    pub static kCVPixelBufferHeightKey: CFStringRef;
-    pub static kCVPixelBufferIOSurfacePropertiesKey: CFStringRef;
+    pub static kCVImageBufferYCbCrMatrix_ITU_R_709_2: CFStringRef;
 }
 
 #[link(name = "CoreMedia", kind = "framework")]

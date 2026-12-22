@@ -3,7 +3,7 @@
 //! 스레드 구성
 //! - 수신(현재 스레드): 입력 이벤트 주입, ACK/핑 처리
 //! - 송신: 메시지 큐 → 암호화 → 소켓 (여러 메시지를 한 번에 write)
-//! - 영상: 캡처 → 변환 → 인코딩 (ACK 기반 흐름 제어로 지연 누적 방지)
+//! - 영상: 캡처 → 인코딩 (ACK 기반 흐름 제어로 지연 누적 방지, 비트레이트는 회선에 맞춘다)
 //! - 소리: 캡처 → Opus (audio.rs)
 //! - 클립보드: 텍스트 동기화
 
@@ -18,39 +18,17 @@ use miles_common::{log, now_ms};
 use miles_common::proto::{encode_video, ClientMsg, HostMsg, HOST_AUDIO};
 use miles_common::secure::{Channel, SecureWriter};
 
-use crate::convert::{self, Rect, I420};
 use crate::cursor::CursorCache;
-use crate::encoder::{EncodeSettings, H264};
+use crate::encoder::{EncodeSettings, RcMode, H264};
 use crate::hub::{Claim, Hub};
-use crate::platform::capture::{self, Capturer, Monitor};
+use crate::platform::capture::{self, Capturer, Monitor, ANY_SIZE};
 use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
-use crate::types::{really_extended, CaptureError, Dirty, IRect, Mapping};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Downscale {
-    Auto,
-    Off,
-    Half,
-}
-
-impl Downscale {
-    /// 이 크기의 화면을 몇 분의 1 로 줄여 보낼지
-    fn factor(self, w: usize, h: usize) -> usize {
-        // 세로로 돌린 모니터도 같은 기준으로 (긴 쪽, 짧은 쪽)
-        match self {
-            Downscale::Half => 2,
-            Downscale::Auto if w.max(h) > 3200 || w.min(h) > 2160 => 2,
-            _ => 1,
-        }
-    }
-}
-
-/// 인코더가 다룰 수 있는 크기인지
-fn encodable(w: usize, h: usize) -> bool {
-    w.max(h) <= 3840 && w.min(h) <= 2160
-}
+use crate::rate::Bitrate;
+use crate::report::Report;
+use crate::size::{Downscale, Want};
+use crate::types::{really_extended, CaptureError, Mapping};
 
 #[derive(Clone, Debug)]
 pub struct HostSettings {
@@ -62,6 +40,13 @@ pub struct HostSettings {
     pub audio_kbps: Option<u32>,
     pub max_inflight: usize,
     pub host_name: String,
+}
+
+impl HostSettings {
+    /// 화면 크기가 `screen` 인 기기에 화면을 어떻게 보낼지
+    fn want(&self, screen: (u16, u16)) -> Want {
+        Want { fps: self.encode.fps, downscale: self.downscale, screen }
+    }
 }
 
 /// 보내기 큐에 쌓아 둘 소리 패킷 수 (20ms 단위, 0.5초)
@@ -89,10 +74,12 @@ pub struct Shared {
     audio_queued: AtomicUsize,
     tx: Sender<Vec<u8>>,
     control: TcpStream,
-    /// 보냈지만 아직 ACK 가 오지 않은 프레임
-    inflight: Mutex<VecDeque<(u32, Instant)>>,
+    /// 보냈지만 아직 ACK 가 오지 않은 프레임 (번호, 보낸 시각, 바이트 수)
+    inflight: Mutex<VecDeque<(u32, Instant, usize)>>,
     /// ACK 가 왔거나 세션이 끝났음을 영상 스레드에 알린다
     acked: Condvar,
+    /// 회선에 맞춘 비트레이트 (화질을 고정하는 설정이면 None)
+    rate: Mutex<Option<Bitrate>>,
     want_key: AtomicBool,
     next_monitor: AtomicBool,
     mapping: Mutex<Option<Mapping>>,
@@ -116,6 +103,7 @@ impl Shared {
             control,
             inflight: Mutex::new(VecDeque::new()),
             acked: Condvar::new(),
+            rate: Mutex::new(None),
             want_key: AtomicBool::new(true),
             next_monitor: AtomicBool::new(false),
             mapping: Mutex::new(None),
@@ -138,6 +126,16 @@ impl Shared {
         self.audio_on.store(audio, Ordering::Relaxed);
         *self.screen.lock().unwrap() = Some(screen);
         HostMsg::Pong { t }.encode()
+    }
+
+    /// 기기의 화면 크기. 모르면 (0, 0)
+    fn screen(&self) -> (u16, u16) {
+        self.screen.lock().unwrap().unwrap_or_default()
+    }
+
+    /// 회선에 맞춘 비트레이트 (화질을 고정하는 설정이면 None)
+    fn kbps(&self) -> Option<u32> {
+        self.rate.lock().unwrap().as_ref().map(Bitrate::kbps)
     }
 
     fn send(&self, msg: Vec<u8>) {
@@ -165,8 +163,8 @@ impl Shared {
     }
 
     /// ACK 가 오지 않는 프레임은 3초 후 포기한다 (파이프라인이 멈추지 않도록)
-    fn drop_lost(q: &mut VecDeque<(u32, Instant)>) {
-        while q.front().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(3)) {
+    fn drop_lost(q: &mut VecDeque<(u32, Instant, usize)>) {
+        while q.front().is_some_and(|(_, t, _)| t.elapsed() > Duration::from_secs(3)) {
             q.pop_front();
         }
     }
@@ -185,19 +183,23 @@ impl Shared {
         q.len() < max
     }
 
-    fn push_inflight(&self, seq: u32) {
-        self.inflight.lock().unwrap().push_back((seq, Instant::now()));
+    fn push_inflight(&self, seq: u32, bytes: usize) {
+        self.inflight.lock().unwrap().push_back((seq, Instant::now(), bytes));
     }
 
     fn ack(&self, seq: u32) {
+        let now = Instant::now();
         let mut q = self.inflight.lock().unwrap();
-        while let Some(&(s, t)) = q.front() {
+        while let Some(&(s, sent, bytes)) = q.front() {
             if s.wrapping_sub(seq) as i32 <= 0 {
                 q.pop_front();
                 if s == seq {
-                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    let ms = now.saturating_duration_since(sent).as_secs_f64() * 1000.0;
                     let mut r = self.rtt_ms.lock().unwrap();
                     *r = if *r == 0.0 { ms } else { *r * 0.9 + ms * 0.1 };
+                    if let Some(rate) = self.rate.lock().unwrap().as_mut() {
+                        rate.acked(sent, bytes, now);
+                    }
                 }
             } else {
                 break;
@@ -224,6 +226,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Arc<Hub>
     // 제어권 얻기: 다른 기기가 사용 중이거나, 이 기기에서 다른 기기로의 연결 창이 열려 있으면
     // 핑에 응답하며 기다린다 (서로를 동시에 제어하면 화면이 끝없이 겹치므로)
     let mut waited = false;
+    let mut from_mac = None;
     let mut last_reason: Option<(bool, Option<SocketAddr>)> = None;
     loop {
         if hub.disabled.load(Ordering::Relaxed) {
@@ -277,7 +280,10 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Arc<Hub>
                         // 오래 기다린 뒤 차례가 왔을 때 '응답 없는 연결'로 보이지 않도록
                         sh.last_rx.store(now_ms(), Ordering::Relaxed);
                         match ClientMsg::decode(&raw) {
-                            Ok(ClientMsg::Ping { t, audio, screen }) => writer.send(&sh.pong(t, audio, screen)).is_ok(),
+                            Ok(ClientMsg::Ping { t, audio, screen, mac }) => {
+                                from_mac = Some(mac);
+                                writer.send(&sh.pong(t, audio, screen)).is_ok()
+                            }
                             Ok(_) => true,
                             Err(_) => false,
                         }
@@ -328,6 +334,9 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Arc<Hub>
 
     sys::boost_thread();
     let mut inj = Injector::default();
+    if let Some(mac) = from_mac {
+        inj.set_client_mac(mac);
+    }
     let end_reason = loop {
         let msg = match reader.recv() {
             Ok(m) => m,
@@ -364,7 +373,10 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Arc<Hub>
                 }
             }
             ClientMsg::NextMonitor => sh.next_monitor.store(true, Ordering::Relaxed),
-            ClientMsg::Ping { t, audio, screen } => sh.send(sh.pong(t, audio, screen)),
+            ClientMsg::Ping { t, audio, screen, mac } => {
+                inj.set_client_mac(mac);
+                sh.send(sh.pong(t, audio, screen));
+            }
         }
     };
     inj.release_all();
@@ -434,9 +446,16 @@ fn writer_loop(mut w: SecureWriter, rx: Receiver<Vec<u8>>, sh: Arc<Shared>) {
 
 struct Pipeline {
     cap: Capturer,
-    img: I420,
-    scale: usize,
+    want: Want,
     enc: Option<H264>,
+}
+
+impl Pipeline {
+    /// 기기의 화면이 달라져서 다른 크기로 보내야 하는지
+    fn outdated(&self, sh: &Shared) -> bool {
+        let frame = |want: Want| want.frame(self.cap.shown(), ANY_SIZE);
+        frame(self.want) != frame(Want { screen: sh.screen(), ..self.want })
+    }
 }
 
 /// 보여 줄 모니터와 그 해상도
@@ -456,7 +475,7 @@ impl Target {
         if settings.downscale == Downscale::Half || !hub.auto_resolution.load(Ordering::Relaxed) {
             return (0, 0);
         }
-        sh.screen.lock().unwrap().unwrap_or_default()
+        sh.screen()
     }
 
     /// 모니터를 고르고, 필요하면 해상도를 기기에 맞춘다
@@ -477,10 +496,8 @@ impl Target {
             return Ok(monitors);
         }
         self.fitted = Some((self.index, screen));
-        let as_is = |w: u32, h: u32| {
-            let (w, h) = (w as usize, h as usize);
-            settings.downscale.factor(w, h) == 1 && encodable(w, h)
-        };
+        let want = settings.want(screen);
+        let as_is = |w: u32, h: u32| want.frame((w, h), ANY_SIZE) == (w & !1, h & !1);
         let key = monitors[self.index].key();
         if !hub.fit_resolution(sh, &key, screen, as_is) {
             return Ok(monitors);
@@ -507,80 +524,33 @@ fn open_pipeline(
 ) -> Result<Pipeline, String> {
     let monitors = target.monitors(sh, settings, hub)?;
     let mon = &monitors[target.index];
-    let choose = |w, h| settings.downscale.factor(w, h);
-    // macOS 는 캡처 단계(GPU)에서 미리 줄일 수 있다: pre = 캡처가 이미 줄인 배율
-    let want = choose(mon.rect.width().max(0) as usize, mon.rect.height().max(0) as usize);
-    let (cap, pre) = capture::open(mon, want as u32).map_err(|e| format!("화면 캡처 시작 실패 ({}): {e}", mon.name))?;
-    let pre = pre.max(1) as usize;
-    // 원본 크기 기준으로 전체 축소 배율을 정하고, 남은 만큼만 변환 단계에서 줄인다
-    let (sw, sh_) = (cap.width as usize * pre, cap.height as usize * pre);
-    let mut conv = (choose(sw, sh_) / pre).max(1);
-    let mut fw = (cap.width as usize / conv) & !1;
-    let mut fh = (cap.height as usize / conv) & !1;
-    // 인코더 한계(3840x2160)를 넘으면 강제로 축소 (변환 단계는 1/2 축소까지만 지원)
-    if !encodable(fw, fh) && conv == 1 {
-        conv = 2;
-        fw = (cap.width as usize / conv) & !1;
-        fh = (cap.height as usize / conv) & !1;
-    }
-    let total = pre * conv;
-    *sh.size.lock().unwrap() = (fw as u32, fh as u32);
-    let virt = capture::virtual_desktop(&monitors);
-    *sh.mapping.lock().unwrap() = Some(Mapping {
-        scale: total as u32,
-        monitor: mon.rect,
-        virt,
-    });
+    let want = settings.want(sh.screen());
+    let cap = capture::open(mon, &want).map_err(|e| format!("화면 캡처 시작 실패 ({}): {e}", mon.name))?;
+    let (w, h) = cap.size();
+    let shown = cap.shown();
+    *sh.size.lock().unwrap() = (w, h);
+    *sh.mapping.lock().unwrap() =
+        Some(Mapping { frame: (w, h), shown, monitor: mon.rect, virt: capture::virtual_desktop(&monitors) });
     rare.log(format!(
         "캡처 시작: 모니터 {}/{} {} {}x{}{}",
         target.index + 1,
         monitors.len(),
         mon.name,
-        sw,
-        sh_,
-        if total > 1 { format!(" → {fw}x{fh} 로 축소") } else { String::new() }
+        shown.0,
+        shown.1,
+        if (w, h) != shown { format!(" → {w}x{h} 로 축소") } else { String::new() }
     ));
     sh.send(
         HostMsg::Hello {
-            width: fw as u16,
-            height: fh as u16,
+            width: w as u16,
+            height: h as u16,
             monitor: target.index as u8,
             monitor_count: monitors.len() as u8,
             host_name: settings.host_name.clone(),
         }
         .encode(),
     );
-    Ok(Pipeline { cap, img: I420::new(fw, fh), scale: conv, enc: None })
-}
-
-/// 원본 변경 영역 → (I420 사각형, 원본 읽기 사각형)
-fn plan_regions(d: &Dirty, p: &Pipeline) -> (bool, Vec<Rect>, Vec<IRect>) {
-    let (fw, fh) = (p.img.width, p.img.height);
-    let full_rect = Rect { x0: 0, y0: 0, x1: fw, y1: fh };
-    if d.full {
-        return (true, vec![full_rect], Vec::new());
-    }
-    let rects: Vec<Rect> = d
-        .rects
-        .iter()
-        .filter_map(|r| Rect::from_source(r.left, r.top, r.right, r.bottom, p.scale, fw, fh))
-        .collect();
-    let rects = convert::merge_rects(rects);
-    let total: usize = rects.iter().map(|r| r.area()).sum();
-    if total * 10 > fw * fh * 6 {
-        return (true, vec![full_rect], Vec::new());
-    }
-    let s = p.scale as i32;
-    let src = rects
-        .iter()
-        .map(|r| IRect {
-            left: r.x0 as i32 * s,
-            top: r.y0 as i32 * s,
-            right: (r.x1 as i32 * s).min(p.cap.width as i32),
-            bottom: (r.y1 as i32 * s).min(p.cap.height as i32),
-        })
-        .collect();
-    (false, rects, src)
+    Ok(Pipeline { cap, want, enc: None })
 }
 
 /// 프레임 간격 맞추기: 최대 `fps` 를 지키면서, 조금 늦게 깨어나도 평균 속도가 떨어지지 않게 한다.
@@ -630,16 +600,26 @@ impl RareLog {
     }
 }
 
+/// 화면이 멈춘 뒤 더 또렷하게 다듬어 보낼 프레임 수. 비트레이트를 낮췄으면 한 장에 담기는 것이 적으므로 더 여러 번 보낸다
+fn refine_frames(kbps: u32, max_kbps: u32) -> u32 {
+    (2 * max_kbps / kbps.max(1)).clamp(2, 10)
+}
+
 fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     sys::boost_thread();
     // 연결 중에는 절전/화면 꺼짐(→ 잠금화면) 방지. 이미 꺼져 있는 화면은 켠다
     let _awake = sys::KeepAwake::new();
-    const REFINE_FRAMES: u32 = 2;
     /// 화면 변화를 기다리는 시간. 변화가 있으면 바로 깨어난다
     const IDLE_MS: u32 = 250;
+    /// 다듬은 프레임이 이보다 작으면 더 다듬을 것이 거의 없다 (바이트)
+    const TINY: usize = 500;
     let refine_delay = Duration::from_millis(90);
     let max_inflight = settings.max_inflight.max(1);
+    let max_kbps = settings.encode.bitrate_kbps;
     let start = Instant::now();
+    if settings.encode.rc != RcMode::Quality {
+        *sh.rate.lock().unwrap() = Some(Bitrate::new(max_kbps, settings.encode.fps, max_inflight));
+    }
 
     let mut target = Target { index: settings.monitor, fitted: None, changed_at: None };
     let mut pipe: Option<Pipeline> = None;
@@ -647,6 +627,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     let mut cursor_visible: Option<bool> = None;
     let mut last_error: Option<String> = None;
     let mut rare = RareLog::default();
+    let mut report = Report::new(start);
     let mut seq: u32 = 0;
     let mut pacer = Pacer::new(settings.encode.fps, Instant::now());
     let mut refine_left = 0u32;
@@ -655,8 +636,8 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     let mut frames = 0u64;
     let mut bytes = 0u64;
 
-    // 기기의 화면 크기는 연결 직후의 첫 핑에 실려 온다. 잠깐 기다렸다가 해상도를 맞춘 뒤에 첫 화면을 보낸다
-    while hub.auto_resolution.load(Ordering::Relaxed)
+    // 기기의 화면 크기는 연결 직후의 첫 핑에 실려 온다. 잠깐 기다렸다가 크기를 맞춘 뒤에 첫 화면을 보낸다
+    while (ANY_SIZE || hub.auto_resolution.load(Ordering::Relaxed))
         && sh.screen.lock().unwrap().is_none()
         && !sh.stop.load(Ordering::Relaxed)
         && start.elapsed() < Duration::from_millis(500)
@@ -670,7 +651,9 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
             pipe = None;
         }
         // 기기의 창이 다른 모니터로 옮겨 갔거나 설정을 켜고 끔
-        if target.fitted.is_some_and(|(_, screen)| screen != Target::screen(&sh, &settings, &hub)) {
+        if target.fitted.is_some_and(|(_, screen)| screen != Target::screen(&sh, &settings, &hub))
+            || pipe.as_ref().is_some_and(|p| p.outdated(&sh))
+        {
             pipe = None;
         }
         if pipe.is_none() {
@@ -707,9 +690,13 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         let now = Instant::now();
         let want = p.cap.has_image()
             && (p.cap.has_dirty() || sh.want_key.load(Ordering::Relaxed) || (refine_left > 0 && now >= refine_at));
-        // 보낼 것이 있는데 회선이 밀려 있으면 ACK 가 올 때까지 잠든다
-        if want && !sh.wait_for_ack(max_inflight, Duration::from_millis(100)) {
-            continue;
+        if want {
+            // 보낼 것이 있는데 회선이 밀려 있으면 ACK 가 올 때까지 잠든다
+            let ready = sh.wait_for_ack(max_inflight, Duration::from_millis(100));
+            report.held(now.elapsed());
+            if !ready {
+                continue;
+            }
         }
         let timeout = if want {
             0 // 기다리지 않고, 그동안 쌓인 변경까지 가져온다
@@ -719,10 +706,14 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
             IDLE_MS
         };
 
-        match p.cap.acquire(timeout) {
+        let acquired = p.cap.acquire(timeout);
+        if !want {
+            report.idle(now.elapsed());
+        }
+        match acquired {
             Ok(Some(ev)) => {
                 if ev.image_updated {
-                    refine_left = REFINE_FRAMES;
+                    refine_left = refine_frames(sh.kbps().unwrap_or(max_kbps), max_kbps);
                     refine_at = Instant::now() + refine_delay;
                 }
                 if let Some(shape) = &ev.shape {
@@ -759,31 +750,13 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         }
         let dirty = p.cap.has_dirty();
         let refine = !dirty && refine_left > 0 && now >= refine_at;
-        let key = sh.want_key.load(Ordering::Relaxed);
-        if !(dirty || refine || key) {
+        if !(dirty || refine || sh.want_key.load(Ordering::Relaxed)) {
             continue;
         }
 
-        if dirty {
-            let d = p.cap.take_dirty();
-            let (full, rects, src_rects) = plan_regions(&d, p);
-            let scale = p.scale;
-            let img = &mut p.img;
-            let r = p.cap.readback(full, &src_rects, |data, pitch| {
-                for r in &rects {
-                    convert::convert_rect(data, pitch, scale, img, *r);
-                }
-            });
-            if let Err(e) = r {
-                rare.log(format!("화면 읽기 실패: {e}"));
-                pipe = None;
-                std::thread::sleep(Duration::from_millis(300));
-                continue;
-            }
-        }
-
+        let kbps = sh.kbps().unwrap_or(max_kbps);
         if p.enc.is_none() {
-            match H264::new(&settings.encode) {
+            match H264::new(&EncodeSettings { bitrate_kbps: kbps, ..settings.encode }) {
                 Ok(e) => p.enc = Some(e),
                 Err(e) => {
                     rare.log(format!("인코더 생성 실패: {e}"));
@@ -792,9 +765,20 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
                 }
             }
         }
+        let picture = match p.cap.picture() {
+            Ok(picture) => picture,
+            Err(e) => {
+                rare.log(format!("화면 읽기 실패: {e}"));
+                pipe = None;
+                std::thread::sleep(Duration::from_millis(300));
+                continue;
+            }
+        };
+        let enc = p.enc.as_mut().unwrap();
+        enc.set_bitrate(kbps);
         let key = sh.want_key.swap(false, Ordering::Relaxed);
         let ts = start.elapsed().as_millis() as u64;
-        let is_key = match p.enc.as_mut().unwrap().encode(&p.img, key, ts, &mut buf) {
+        let is_key = match enc.encode(picture, key, ts, &mut buf) {
             Ok(k) => k,
             Err(e) => {
                 rare.log(format!("인코딩 실패: {e}"));
@@ -804,10 +788,14 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
                 continue;
             }
         };
+        let done = Instant::now();
         pacer.sent(now);
         if refine {
             refine_left -= 1;
             refine_at = now + refine_delay * 2;
+            if buf.len() < TINY {
+                refine_left = refine_left.min(1);
+            }
         }
         if buf.is_empty() {
             // 인코더가 이번 프레임을 건너뛰었다: 바뀐 내용이 사라지지 않도록 다시 보낸다
@@ -822,8 +810,13 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         bytes += buf.len() as u64;
         sh.frames.fetch_add(1, Ordering::Relaxed);
         sh.bytes.fetch_add(buf.len() as u64, Ordering::Relaxed);
-        sh.push_inflight(seq);
-        sh.send(encode_video(seq, p.img.width as u16, p.img.height as u16, is_key, &buf));
+        sh.push_inflight(seq, buf.len());
+        let (w, h) = p.cap.size();
+        sh.send(encode_video(seq, w as u16, h as u16, is_key, &buf));
+        report.sent(done, buf.len(), is_key, done - now);
+        if let Some(line) = report.line(done, kbps, *sh.rtt_ms.lock().unwrap()) {
+            log!("{line}");
+        }
     }
 
     let secs = start.elapsed().as_secs_f64().max(0.001);
@@ -860,10 +853,18 @@ mod tests {
     }
 
     #[test]
+    fn more_refining_at_a_low_bitrate() {
+        assert_eq!(refine_frames(20_000, 20_000), 2);
+        assert_eq!(refine_frames(5_000, 20_000), 8);
+        assert_eq!(refine_frames(2_000, 20_000), 10);
+        assert_eq!(refine_frames(500, 500), 2);
+    }
+
+    #[test]
     fn waits_for_ack_and_wakes_up_at_once() {
         let sh = shared();
         for seq in 1..=3 {
-            sh.push_inflight(seq);
+            sh.push_inflight(seq, 1000);
         }
         assert!(!sh.wait_for_ack(3, Duration::ZERO));
         let t = Instant::now();
@@ -880,7 +881,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(1));
         h.join().unwrap();
         // 세션이 끝나도 바로 깨어난다
-        sh.push_inflight(4);
+        sh.push_inflight(4, 1000);
         let other = sh.clone();
         let h = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));

@@ -10,16 +10,26 @@
 mod audio;
 #[cfg(windows)]
 mod bench;
+#[cfg(windows)]
 mod convert;
 mod cursor;
 mod encoder;
 mod hub;
 #[cfg(windows)]
 mod oh264;
+#[cfg(any(target_os = "macos", test))]
+mod pcm;
 mod platform;
+mod rate;
+mod report;
 mod resolution;
 mod session;
+#[cfg(any(target_os = "macos", test))]
+mod shortcut;
+mod size;
 mod types;
+#[cfg(any(target_os = "macos", test))]
+mod ways;
 
 fn main() {
     app::main();
@@ -42,7 +52,8 @@ mod app {
     use crate::encoder::{EncodeSettings, RcMode};
     use crate::hub::{self, Hub};
     use crate::platform::sys;
-    use crate::session::{self, Downscale, HostSettings};
+    use crate::session::{self, HostSettings};
+    use crate::size::Downscale;
 
     const DEFAULT_CONFIG: &str = r#"# Miles Desktop 호스트 설정
 # 수정 후 호스트를 다시 시작하면 적용됩니다.
@@ -59,15 +70,15 @@ monitor = 0
 # 최대 초당 프레임 수
 max_fps = 60
 
-# 목표 비트레이트 (kbps). 화면이 정지해 있으면 거의 0 으로 내려갑니다.
-# 회선이 느리면 8000 정도로 낮추세요.
+# 가장 높은 비트레이트 (kbps). 회선이 느리면 이보다 낮게 저절로 맞추고, 화면이 정지해 있으면 거의 0 으로 내려갑니다.
 bitrate_kbps = 20000
 
-# 화질 범위 (QP, 낮을수록 선명/용량 큼). 글자 위주 작업이면 기본값 권장
+# (윈도우에서 공유할 때) 화질 범위 (QP, 낮을수록 선명/용량 큼). 글자 위주 작업이면 기본값 권장
 qp_min = 12
 qp_max = 36
 
-# 해상도 축소: auto (4K 이상이면 1/2) | off | half
+# 보내는 그림 줄이기: auto | off | half (늘 1/2)
+# auto 는 맥이면 접속한 기기의 모니터가 보여 줄 수 있는 크기까지, 윈도우면 4K 이상일 때 1/2 로 줄입니다.
 downscale = auto
 
 # 텍스트 클립보드 동기화
@@ -82,9 +93,9 @@ audio_kbps = 128
 # 응답(ACK) 대기 중 허용할 최대 프레임 수. 지연이 크면 늘리고, 끊김이 많으면 줄이세요.
 max_inflight = 3
 
-# (macOS 호스트 전용) 접속한 기기의 Ctrl 을 Mac 의 Command 로 보냅니다 (Windows 습관대로 Ctrl+C 복사).
-# false 면 자리 그대로: Ctrl → Control, Win → Command, Alt → Option
-ctrl_as_command = false
+# (맥에서 공유할 때) 윈도우에서 접속하면 Ctrl+C 같은 단축키를 맥의 단축키(⌘C)로 바꿔서 받음.
+# false 면 자리 그대로: Ctrl → control, Win → ⌘, Alt → option
+windows_shortcuts = true
 "#;
 
     /// 패킷을 보내지 않고 라우팅 테이블로 로컬 IP 를 알아낸다.
@@ -228,7 +239,7 @@ ctrl_as_command = false
             }
         };
         #[cfg(target_os = "macos")]
-        crate::platform::input::set_ctrl_as_command(cfg.bool_or("ctrl_as_command", false));
+        crate::platform::input::set_windows_shortcuts(cfg.bool_or("windows_shortcuts", true));
         let encode = EncodeSettings {
             bitrate_kbps: cfg.u32_or("bitrate_kbps", 20_000).clamp(500, 200_000),
             fps: cfg.u32_or("max_fps", 60).clamp(5, 240),

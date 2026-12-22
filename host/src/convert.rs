@@ -3,6 +3,7 @@
 //! 변경된 영역만 변환해 기존 I420 버퍼에 덮어쓰므로, 터미널 타이핑처럼
 //! 작은 변화는 거의 비용이 들지 않는다. 한 번에 많은 픽셀을 계산하는 명령(AVX2)이 있으면 그것을 쓴다.
 
+#[derive(Default)]
 pub struct I420 {
     pub width: usize,
     pub height: usize,

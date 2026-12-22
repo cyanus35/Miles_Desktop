@@ -2,7 +2,7 @@
 //! - Windows: OpenH264 (oh264.rs)
 //! - macOS: VideoToolbox (platform/macos)
 
-// threads / complexity / screen 은 OpenH264(Windows) 전용
+// qp / threads / complexity / screen 은 OpenH264(Windows) 전용
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub struct EncodeSettings {

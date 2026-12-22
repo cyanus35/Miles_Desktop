@@ -134,6 +134,28 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 ⌘+Tab, ⌘+Space처럼 맥이 먼저 가져가는 단축키는 윈도우로 넘어가지 않습니다.
 ⌘C, ⌘V로 복사하는 게 손에 익었다면 `client.conf`에 `command_key = ctrl`을 넣어 보세요.
 
+### 윈도우에서 맥을 쓸 때
+
+손에 익은 윈도우 단축키를 그대로 누르면 됩니다. 예를 들어 Ctrl+C를 누르면 맥에는 ⌘C로 전달됩니다. 키는 이렇게 짝지어집니다.
+
+| 윈도우 | 맥 |
+|---|---|
+| Ctrl + 다른 키 | ⌘ + 그 키 (복사·붙여넣기는 Ctrl+C / Ctrl+V 그대로) |
+| Ctrl + ← / → / Backspace / Delete | 단어 단위로 움직이거나 지우기 |
+| Ctrl + Home / End | 글의 맨 앞 / 맨 끝으로 |
+| Ctrl + Y | 다시 실행 (⇧⌘Z) |
+| Ctrl + Tab | 다음 탭 (control + Tab) |
+| Alt + Tab | 앱 바꾸기 (⌘ + Tab) |
+| Alt | option |
+| Win | ⌘ |
+| 오른쪽 Ctrl | control |
+| 한/영 | control + Space (이전 입력 소스 선택) |
+
+터미널에서는 Ctrl+C가 실행 중인 명령을 멈추는 키라서 바꾸지 않습니다. 대신 복사는 Ctrl+Shift+C, 붙여넣기는 Ctrl+V로 하면 됩니다.
+편집기 안에 들어 있는 터미널까지는 알아보지 못하니, 거기서 명령을 멈출 때는 오른쪽 Ctrl+C를 누르세요.
+
+키를 바꾸지 않고 자리 그대로(Ctrl은 control로) 받고 싶다면, 맥의 `Miles_Desktop_Host.conf`에 `windows_shortcuts = false`를 넣으면 됩니다.
+
 ### 윈도우에서 윈도우를 쓸 때
 
 원격 화면 창이 앞에 있으면 Win 키, Alt+Tab, Alt+F4 같은 단축키도 상대 PC로 갑니다. Ctrl+Alt+Del만은 항상 내 PC에서 동작합니다.
@@ -172,12 +194,12 @@ launchctl kickstart -k gui/$(id -u)/local.milesdesktop.host
 | `listen` | `0.0.0.0:47800` | 접속을 받을 주소와 포트 |
 | `key` | 자동 생성 | 접속 키. `Miles_Desktop_Host --new-key`로 새로 만들 수 있습니다 |
 | `max_fps` | `60` | 초당 최대 프레임 |
-| `bitrate_kbps` | `20000` | 화질. 회선이 느리면 `8000` 정도로 낮춰 보세요 |
-| `downscale` | `auto` | 화면 축소. `auto`는 4K 이상일 때만 절반으로 줄입니다 |
+| `bitrate_kbps` | `20000` | 가장 높은 화질. 회선이 느리면 이보다 낮게 저절로 맞춥니다 |
+| `downscale` | `auto` | 보내는 그림 줄이기. `auto`는 맥이면 접속한 기기의 모니터 크기까지, 윈도우면 4K 이상일 때만 절반으로 줄입니다. `off`면 줄이지 않습니다 |
 | `audio` | `true` | 이 기기의 소리 보내기 |
 | `audio_kbps` | `128` | 소리 품질 |
 | `clipboard` | `true` | 클립보드 동기화 |
-| `ctrl_as_command` | `false` | (맥) 상대의 Ctrl을 ⌘로 바꿔서 받기 |
+| `windows_shortcuts` | `true` | (맥) 윈도우에서 접속하면 Ctrl+C 같은 단축키를 맥의 단축키로 바꿔서 받기 |
 
 바꾼 내용은 공유 프로그램을 다시 시작하면 적용됩니다. 로그아웃했다가 다시 로그인해도 됩니다.
 

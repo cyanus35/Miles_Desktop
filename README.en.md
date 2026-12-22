@@ -134,6 +134,28 @@ Keys are sent by their position on the keyboard, so whatever input source your M
 Shortcuts the Mac grabs first, like Command+Tab and Command+Space, don't reach Windows.
 If you'd rather copy and paste with Command+C and Command+V, put `command_key = ctrl` in `client.conf`.
 
+### Using a Mac from Windows
+
+Just use the Windows shortcuts you already know. Press Ctrl+C, for example, and the Mac gets Command+C. The keys map like this:
+
+| Windows | Mac |
+|---|---|
+| Ctrl + another key | Command + that key (copy and paste with Ctrl+C / Ctrl+V as usual) |
+| Ctrl + Left / Right / Backspace / Delete | Move or delete word by word |
+| Ctrl + Home / End | Start / end of the text |
+| Ctrl + Y | Redo (Shift+Command+Z) |
+| Ctrl + Tab | Next tab (Control+Tab) |
+| Alt + Tab | Switch apps (Command+Tab) |
+| Alt | Option |
+| Win | Command |
+| Right Ctrl | Control |
+| Korean/English key | Control+Space (previous input source) |
+
+In a terminal, Ctrl+C stops the running command, so it stays as it is there. Copy with Ctrl+Shift+C and paste with Ctrl+V instead.
+Terminals built into a code editor aren't recognized. To stop a command there, press the right Ctrl with C.
+
+If you'd rather have every key sent as it is (Ctrl as Control), put `windows_shortcuts = false` in `Miles_Desktop_Host.conf` on the Mac.
+
 ### Using Windows from Windows
 
 While the remote window is in front, keys like Win, Alt+Tab and Alt+F4 go to the other PC. Ctrl+Alt+Del always stays on your own PC.
@@ -172,12 +194,12 @@ The defaults work fine for most people, but you can tune things in the config fi
 | `listen` | `0.0.0.0:47800` | Address and port to accept connections on |
 | `key` | generated | The access key. Make a new one with `Miles_Desktop_Host --new-key` |
 | `max_fps` | `60` | Frame rate limit |
-| `bitrate_kbps` | `20000` | Picture quality. Try around `8000` on a slow connection |
-| `downscale` | `auto` | Scaling. `auto` halves the picture only on 4K or larger screens |
+| `bitrate_kbps` | `20000` | Highest picture quality. On a slow connection it goes lower on its own |
+| `downscale` | `auto` | Shrinking the picture. On a Mac, `auto` goes down to the size of the other device's monitor; on Windows it halves screens of 4K or larger. `off` never shrinks it |
 | `audio` | `true` | Send this device's sound |
 | `audio_kbps` | `128` | Sound quality |
 | `clipboard` | `true` | Clipboard sync |
-| `ctrl_as_command` | `false` | (Mac) treat the other side's Ctrl as Command |
+| `windows_shortcuts` | `true` | (Mac) turn shortcuts like Ctrl+C from a Windows PC into the Mac's own |
 
 Changes take effect when sharing restarts. Signing out and back in also works.
 

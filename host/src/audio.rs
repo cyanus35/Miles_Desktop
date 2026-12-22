@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use miles_common::audio::{Encoder, PACKET_SAMPLES};
+use miles_common::audio::{Encoder, CHANNELS, PACKET_SAMPLES, SAMPLE_RATE};
 use miles_common::log;
 use miles_common::proto::HostMsg;
 
@@ -75,7 +75,10 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
     let mut pcm: Vec<f32> = Vec::new();
     let mut last_data = Instant::now();
     let mut retry_at = Instant::now();
-    let mut last_error = String::new();
+    // 소리 캡처를 열지 못한 이유와 이어서 실패한 횟수
+    let mut failed = (String::new(), 0u32);
+    // 로그용: 캡처한 샘플 수, 보낸 패킷 수
+    let (mut captured, mut sent) = (0usize, 0usize);
     let end = || HostMsg::Audio { data: Vec::new() }.encode();
 
     while !sh.stop.load(Ordering::Relaxed) {
@@ -97,16 +100,17 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
             match AudioCapture::open() {
                 Ok(c) => {
                     log!("소리 전송 준비됨: {}", c.name);
-                    last_error.clear();
+                    failed.1 = 0;
                     last_data = Instant::now();
                     cap = Some(c);
                 }
                 Err(e) => {
-                    if e != last_error {
-                        log!("소리를 보낼 수 없습니다: {e}");
-                        last_error = e;
+                    failed = if failed.0 == e { (e, failed.1 + 1) } else { (e, 1) };
+                    // 맥은 화면이 와야 권한이 있는지 알 때가 있어서 첫 시도는 실패할 수 있다: 두 번째부터 알린다
+                    if failed.1 == 2 {
+                        log!("소리를 보낼 수 없습니다: {}", failed.0);
                     }
-                    retry_at = Instant::now() + Duration::from_secs(3);
+                    retry_at = Instant::now() + Duration::from_secs(if failed.1 == 1 { 1 } else { 3 });
                 }
             }
             continue;
@@ -123,6 +127,7 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
             retry_at = Instant::now() + Duration::from_millis(200);
             continue;
         }
+        captured += pcm.len() - before;
         if pcm.len() > before {
             last_data = Instant::now();
         } else if last_data.elapsed() > NO_DATA {
@@ -138,12 +143,22 @@ pub fn run(sh: Arc<Shared>, kbps: u32) {
                 Step::Skip => {}
                 Step::End => sh.send_audio(end(), true),
                 Step::Send => match enc.encode(packet) {
-                    Ok(data) => sh.send_audio(HostMsg::Audio { data: data.to_vec() }.encode(), false),
+                    Ok(data) => {
+                        if sent == 0 {
+                            log!("소리를 보내기 시작했습니다");
+                        }
+                        sent += 1;
+                        sh.send_audio(HostMsg::Audio { data: data.to_vec() }.encode(), false);
+                    }
                     Err(e) => log!("{e}"),
                 },
             }
         }
         pcm.drain(..used);
+    }
+    if captured > 0 {
+        let secs = |samples: usize| samples / CHANNELS / SAMPLE_RATE as usize;
+        log!("소리 전송 통계: 캡처 {}초, 보냄 {}초", secs(captured), secs(sent * PACKET_SAMPLES));
     }
 }
 
