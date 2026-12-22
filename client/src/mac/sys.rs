@@ -1,4 +1,7 @@
-//! macOS 시스템 기능: 클립보드(NSPasteboard), Caps Lock 상태, App Nap 방지.
+//! macOS 시스템 기능: 클립보드(NSPasteboard), Caps Lock 상태, App Nap 방지, 화면의 픽셀 수.
+
+use std::ffi::c_void;
+use std::ptr::null;
 
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
@@ -11,6 +14,39 @@ use miles_common::proto::to_unix_newlines;
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     static NSPasteboardTypeString: &'static NSString;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRelease(cf: *const c_void);
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, idx: isize) -> *const c_void;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGDisplayCopyAllDisplayModes(display: u32, options: *const c_void) -> *const c_void;
+    fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
+    fn CGDisplayModeGetPixelHeight(mode: *const c_void) -> usize;
+    fn CGDisplayModeGetIOFlags(mode: *const c_void) -> u32;
+}
+
+/// 모니터가 실제로 가진 픽셀 수 (모르면 None)
+pub fn native_pixels(display: u32) -> Option<(u32, u32)> {
+    const NATIVE: u32 = 0x0200_0000; // kDisplayModeNativeFlag
+    unsafe {
+        let list = CGDisplayCopyAllDisplayModes(display, null());
+        if list.is_null() {
+            return None;
+        }
+        let size = (0..CFArrayGetCount(list))
+            .map(|i| CFArrayGetValueAtIndex(list, i))
+            .filter(|&m| CGDisplayModeGetIOFlags(m) & NATIVE != 0)
+            .map(|m| (CGDisplayModeGetPixelWidth(m) as u32, CGDisplayModeGetPixelHeight(m) as u32))
+            .max();
+        CFRelease(list);
+        size
+    }
 }
 
 fn class(name: &std::ffi::CStr) -> Option<&'static AnyClass> {

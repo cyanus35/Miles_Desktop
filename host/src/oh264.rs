@@ -122,19 +122,6 @@ impl H264 {
         Ok(())
     }
 
-    /// 목표 비트레이트를 실행 중에 바꾼다.
-    #[allow(dead_code)]
-    pub fn set_bitrate(&mut self, kbps: u32) {
-        if !self.initialized {
-            self.settings.bitrate_kbps = kbps;
-            return;
-        }
-        let mut info = SBitrateInfo { iLayer: SPATIAL_LAYER_ALL, iBitrate: (kbps.saturating_mul(1000)).min(i32::MAX as u32) as c_int };
-        unsafe {
-            vcall!(self.enc, SetOption, ENCODER_OPTION_BITRATE, (&mut info as *mut SBitrateInfo).cast::<c_void>());
-        }
-    }
-
     /// 한 프레임 인코딩. 결과(Annex-B)를 `out` 에 쓰고 키프레임 여부를 반환.
     pub fn encode(&mut self, img: &I420, force_key: bool, timestamp_ms: u64, out: &mut Vec<u8>) -> Result<bool, EncodeError> {
         if !self.initialized || img.width != self.width || img.height != self.height {

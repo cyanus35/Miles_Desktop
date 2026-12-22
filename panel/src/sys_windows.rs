@@ -1,7 +1,7 @@
 //! 대시보드의 Windows 전용 부분.
 
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use miles_common::clip::Clipboard;
@@ -11,9 +11,8 @@ use tao::window::{Icon, Window, WindowBuilder};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE, SW_SHOWNORMAL,
 };
@@ -21,10 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::{Paths, BASE, BASE_LIGHT, TITLE};
 
 pub const OS: &str = "windows";
-/// 이 OS 에서 호스트(이 기기 공유) 기능을 쓸 수 있는지
-pub const HOST_SUPPORTED: bool = true;
 const TASK_NAME: &str = "Miles Desktop Host";
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 이미 열려 있으면 그 창을 앞으로 가져오고 true
 pub fn focus_existing() -> bool {
@@ -44,32 +41,6 @@ pub fn focus_existing() -> bool {
         }
         true
     }
-}
-
-/// %LOCALAPPDATA%\Miles_Desktop (호스트가 상태 파일을 쓰는 곳)
-pub fn default_state_dir() -> PathBuf {
-    let local = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok().and_then(|p| {
-            let s = p.to_string().ok();
-            CoTaskMemFree(Some(p.0 as *const _));
-            s.map(PathBuf::from)
-        })
-    };
-    local
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Miles_Desktop")
-}
-
-pub fn tailscale_command() -> Option<Command> {
-    let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| "C:\\Program Files".into());
-    let p = pf.join("Tailscale").join("tailscale.exe");
-    if !p.exists() {
-        return None;
-    }
-    let mut c = Command::new(p);
-    c.creation_flags(CREATE_NO_WINDOW);
-    Some(c)
 }
 
 pub fn computer_name() -> String {
@@ -148,9 +119,6 @@ pub fn start_host(paths: &Paths) {
         }
     }
 }
-
-/// 연결 창(Miles_Desktop_Client) 실행 명령에 OS 별 설정을 더한다
-pub fn prepare_client(_cmd: &mut Command) {}
 
 /// 저장된 키 파일 권한 (Windows: 사용자 폴더라 그대로)
 pub fn restrict_file(_p: &Path) {}

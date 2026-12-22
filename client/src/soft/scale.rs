@@ -30,7 +30,7 @@ impl Simd {
     fn detect() -> Simd {
         #[cfg(target_arch = "x86_64")]
         {
-            if super::has_avx2() {
+            if miles_common::has_avx2() {
                 return Simd::Avx2;
             }
             if is_x86_feature_detected!("ssse3") {
@@ -351,7 +351,7 @@ impl Scaler {
             unsafe fn wide_rows(s: &mut Scaler, src: &[u32], dst: &mut [u32], stride: usize, th: usize) {
                 s.rows(src, dst, stride, th)
             }
-            if super::has_avx2() {
+            if miles_common::has_avx2() {
                 return unsafe { wide_rows(self, src, dst, stride, th) };
             }
         }
@@ -491,7 +491,7 @@ mod tests {
             }
         }
         // 실제 화면 너비들 (줄 수는 시험 시간 때문에 적게). 모두 전용 가로 코드를 쓰는 크기
-        let sizes = [(2560, 6, 1280, 3), (2560, 6, 1920, 4), (2560, 7, 2111, 6), (3840, 9, 3583, 8), (1920, 4, 2560, 6), (2560, 9, 883, 3)];
+        let sizes = [(1920, 6, 960, 3), (3840, 6, 2880, 4), (1920, 7, 1583, 6), (3840, 9, 3583, 8), (1280, 4, 1920, 6), (1920, 9, 662, 3)];
         for &(fw, _, tw, _) in &sizes {
             assert_eq!(Axis::new(fw, tw, 4).taps, 4, "{fw}→{tw}");
         }
@@ -595,8 +595,8 @@ mod tests {
 
     #[test]
     fn weights_add_up() {
-        for len in [1, 2, 3, 4, 5, 7, 64, 1440, 2560] {
-            for out in [1, 2, 3, 5, 8, 99, 720, 1111, 2047, 2560, 3000] {
+        for len in [1, 2, 3, 4, 5, 7, 64, 1080, 1920] {
+            for out in [1, 2, 3, 5, 8, 99, 540, 1111, 1535, 1920, 2250] {
                 for min_taps in [1, 4] {
                     let ax = Axis::new(len, out, min_taps);
                     assert_eq!(ax.start.len(), out);

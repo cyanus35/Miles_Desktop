@@ -4,17 +4,21 @@
 //! - [`secure`]: Noise(NNpsk0) 기반 인증 + 암호화 TCP 채널
 //! - [`audio`]: 소리 압축/해제 (Opus)
 //! - [`clip`]: 글 클립보드 동기화
+//! - [`autofit`]: '최적 해상도 자동 선택' 설정
 //! - [`config`]: `key = value` 형식의 간단한 설정 파서
 //! - [`presence`]: 호스트/클라이언트를 동시에 하지 않도록 서로 알리는 표시 파일
 //! - [`proc`]: 다른 프로그램을 시간 제한을 두고 실행
+//! - [`tailscale`]: Tailscale 기기 목록과 연결 상태
 
 pub mod audio;
+pub mod autofit;
 pub mod clip;
 pub mod config;
 pub mod presence;
 pub mod proc;
 pub mod proto;
 pub mod secure;
+pub mod tailscale;
 #[cfg(windows)]
 pub mod winclip;
 
@@ -34,6 +38,20 @@ pub fn uptime_secs() -> f64 {
     use std::time::Instant;
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// 지금 시각 (유닉스 ms)
+pub fn now_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// 한 번에 많은 픽셀을 계산하는 명령(AVX2)을 이 CPU 에서 쓸 수 있는지
+pub fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 /// 호스트가 만들어 넣는 키보드·마우스 입력의 표식 (Windows dwExtraInfo).

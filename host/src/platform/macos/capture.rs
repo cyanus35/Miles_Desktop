@@ -35,6 +35,26 @@ pub struct Monitor {
     pub points: CGRect,
 }
 
+impl Monitor {
+    /// `display` 에서 이 모니터를 가리키는 이름
+    pub fn key(&self) -> String {
+        self.id.to_string()
+    }
+}
+
+/// 화면을 이루는 픽셀 수
+fn pixels(id: CGDirectDisplayID) -> Option<(usize, usize)> {
+    unsafe {
+        let mode = CGDisplayCopyDisplayMode(id);
+        if mode.is_null() {
+            return None;
+        }
+        let size = (CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode));
+        CGDisplayModeRelease(mode);
+        Some(size)
+    }
+}
+
 /// enumerate_monitors 가 마지막으로 찾은 (픽셀 사각형, 포인트 사각형). 입력 주입이 좌표 변환에 쓴다.
 static GEOMETRY: Mutex<Vec<(IRect, CGRect)>> = Mutex::new(Vec::new());
 
@@ -64,15 +84,7 @@ pub fn enumerate_monitors() -> Result<Vec<Monitor>, String> {
             continue;
         }
         let b = unsafe { CGDisplayBounds(id) };
-        let (mut pw, mut ph) = (b.size.width.round() as usize, b.size.height.round() as usize);
-        unsafe {
-            let mode = CGDisplayCopyDisplayMode(id);
-            if !mode.is_null() {
-                pw = CGDisplayModeGetPixelWidth(mode);
-                ph = CGDisplayModeGetPixelHeight(mode);
-                CGDisplayModeRelease(mode);
-            }
-        }
+        let (pw, ph) = pixels(id).unwrap_or((b.size.width.round() as usize, b.size.height.round() as usize));
         if pw == 0 || ph == 0 || b.size.width <= 0.0 {
             continue;
         }
@@ -464,6 +476,10 @@ pub struct Capturer {
     dirty: Vec<IRect>,
     cursor: CursorWatcher,
     pointer_sent: bool,
+    /// 캡처를 시작할 때의 모니터와 해상도, 다음에 확인할 시각
+    monitor: Monitor,
+    pixels: Option<(usize, usize)>,
+    check_mode_at: Instant,
 }
 
 extern "C" {
@@ -474,16 +490,11 @@ extern "C" {
 /// (CPU 변환량이 1/4). 반환: (캡처, 실제로 줄인 배율)
 pub fn open(m: &Monitor, div: u32) -> Result<(Capturer, u32), String> {
     let div = div.clamp(1, 2);
-    Capturer::new_scaled(m, div).map(|c| (c, div))
+    Capturer::new(m, div).map(|c| (c, div))
 }
 
 impl Capturer {
-    #[allow(dead_code)]
-    pub fn new(m: &Monitor) -> Result<Self, String> {
-        Self::new_scaled(m, 1)
-    }
-
-    pub fn new_scaled(m: &Monitor, div: u32) -> Result<Self, String> {
+    fn new(m: &Monitor, div: u32) -> Result<Self, String> {
         if sck().is_none() {
             return Err("ScreenCaptureKit 을 쓸 수 없습니다 (macOS 12.3 이상 필요)".into());
         }
@@ -592,7 +603,21 @@ impl Capturer {
             dirty: Vec::new(),
             cursor: CursorWatcher { next: Instant::now(), scale, failed: 0 },
             pointer_sent: false,
+            monitor: m.clone(),
+            pixels: pixels(m.id),
+            check_mode_at: Instant::now(),
         })
+    }
+
+    /// 캡처를 시작한 뒤 해상도나 모니터 배치가 바뀌었는지 (0.25초마다 확인).
+    /// SCStream 은 해상도가 바뀌어도 처음 정한 크기로 늘리거나 줄여서 계속 보내므로 그림만 봐서는 알 수 없다
+    fn mode_changed(&mut self) -> bool {
+        let now = Instant::now();
+        if now < self.check_mode_at {
+            return false;
+        }
+        self.check_mode_at = now + Duration::from_millis(250);
+        pixels(self.monitor.id) != self.pixels || unsafe { CGDisplayBounds(self.monitor.id) } != self.monitor.points
     }
 
     pub fn has_image(&self) -> bool {
@@ -619,6 +644,9 @@ impl Capturer {
             ev.pointer = Some((0, 0, true));
         }
         loop {
+            if self.mode_changed() {
+                return Err(CaptureError::AccessLost);
+            }
             ev.shape = ev.shape.take().or_else(|| self.cursor.poll());
             let latest = {
                 let mut st = self.shared.state.lock().unwrap();
@@ -656,7 +684,6 @@ impl Capturer {
                     (CVPixelBufferGetWidth(pb.0), CVPixelBufferGetHeight(pb.0), CVPixelBufferGetPixelFormatType(pb.0))
                 };
                 if w as u32 != self.width || h as u32 != self.height || fmt != 0x4247_5241 {
-                    // 해상도 변경 등: 캡처를 다시 만든다
                     return Err(CaptureError::AccessLost);
                 }
                 self.current = Some(pb);

@@ -1,5 +1,19 @@
 # 변경 내역 / Changelog
 
+## 0.7.0
+
+- "최적 해상도 자동 선택"이 생겼습니다. 상대 화면이 지금 쓰는 기기의 화면보다 크면, 연결해 있는 동안 상대 화면의 해상도를 이쪽에 맞게 낮춥니다. 글자가 더 크고 또렷하게 보이고, 연결을 끝내면 몇 초 뒤에 원래 해상도로 돌아갑니다. 윈도우와 맥 어느 조합이든 됩니다.
+- 이 기능은 기본으로 켜져 있습니다. 해상도가 바뀌는 게 싫다면 대시보드 오른쪽 위에 새로 생긴 톱니바퀴 버튼에서 끄세요. 두 기기 중 한쪽에서만 꺼도 됩니다.
+- 윈도우에서 원격 창을 작게 줄여도 글자가 또렷하게 보입니다.
+- 쓰지 않는 코드와 겹치는 코드를 정리했습니다.
+- 0.5, 0.6 버전과도 그대로 연결됩니다. 다만 해상도를 맞추려면 양쪽 기기 모두 0.7.0으로 올려 주세요.
+
+- New: "Choose the best resolution automatically". If the other device has a bigger screen than yours, its resolution is lowered to match while you're connected, so text is bigger and sharper. A few seconds after you disconnect, the original resolution comes back. Works between Windows and Mac in any combination.
+- It's on by default. If you'd rather keep the resolution as it is, turn it off with the new gear button at the top right of the dashboard. Doing so on either device is enough.
+- Windows: text stays sharp when you make the remote window smaller.
+- Cleaned up unused and duplicated code.
+- 0.7.0 still connects to 0.5 and 0.6, but matching the resolution needs 0.7.0 on both devices.
+
 ## 0.6.1
 
 새 기능은 없고, 0.6.0을 쓰면서 불편했던 점들을 고쳤습니다.

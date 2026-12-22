@@ -14,16 +14,15 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use miles_common::log;
+use miles_common::{log, now_ms};
 use miles_common::proto::{encode_video, ClientMsg, HostMsg, HOST_AUDIO};
 use miles_common::secure::{Channel, SecureWriter};
-
-use crate::hub::{now_ms, Claim, Hub};
 
 use crate::convert::{self, Rect, I420};
 use crate::cursor::CursorCache;
 use crate::encoder::{EncodeSettings, H264};
-use crate::platform::capture::{self, Capturer};
+use crate::hub::{Claim, Hub};
+use crate::platform::capture::{self, Capturer, Monitor};
 use crate::platform::clipboard::Inbox;
 use crate::platform::input::Injector;
 use crate::platform::sys;
@@ -34,6 +33,23 @@ pub enum Downscale {
     Auto,
     Off,
     Half,
+}
+
+impl Downscale {
+    /// 이 크기의 화면을 몇 분의 1 로 줄여 보낼지
+    fn factor(self, w: usize, h: usize) -> usize {
+        // 세로로 돌린 모니터도 같은 기준으로 (긴 쪽, 짧은 쪽)
+        match self {
+            Downscale::Half => 2,
+            Downscale::Auto if w.max(h) > 3200 || w.min(h) > 2160 => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// 인코더가 다룰 수 있는 크기인지
+fn encodable(w: usize, h: usize) -> bool {
+    w.max(h) <= 3840 && w.min(h) <= 2160
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +83,8 @@ pub struct Shared {
     pub last_rx: AtomicU64,
     /// 기기가 지금 소리를 받겠다고 함 (핑에 실려 온다)
     pub audio_on: AtomicBool,
+    /// 기기의 화면 크기 (핑에 실려 온다. 알려 주지 않는 기기면 (0, 0), 첫 핑이 오기 전에는 None)
+    screen: Mutex<Option<(u16, u16)>>,
     /// 보내기 큐에 쌓여 있는 소리 패킷 수
     audio_queued: AtomicUsize,
     tx: Sender<Vec<u8>>,
@@ -82,31 +100,44 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// 테스트용: 네트워크 없이 세션 상태만 만든다
-    #[cfg(test)]
-    pub fn for_test(peer: SocketAddr) -> Arc<Shared> {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let control = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-        let (tx, _rx) = mpsc::channel();
+    fn new(peer: SocketAddr, tx: Sender<Vec<u8>>, control: TcpStream) -> Arc<Shared> {
         Arc::new(Shared {
             stop: AtomicBool::new(false),
             peer,
-            since_ms: AtomicU64::new(0),
+            since_ms: AtomicU64::new(now_ms()),
             frames: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             size: Mutex::new((0, 0)),
-            last_rx: AtomicU64::new(0),
+            last_rx: AtomicU64::new(now_ms()),
             audio_on: AtomicBool::new(false),
+            screen: Mutex::new(None),
             audio_queued: AtomicUsize::new(0),
             tx,
             control,
             inflight: Mutex::new(VecDeque::new()),
             acked: Condvar::new(),
-            want_key: AtomicBool::new(false),
+            want_key: AtomicBool::new(true),
             next_monitor: AtomicBool::new(false),
             mapping: Mutex::new(None),
             rtt_ms: Mutex::new(0.0),
         })
+    }
+
+    /// 테스트용: 네트워크 없이 세션 상태만 만든다 (아무것도 받은 적 없는 연결)
+    #[cfg(test)]
+    pub fn for_test(peer: SocketAddr) -> Arc<Shared> {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let control = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let sh = Shared::new(peer, mpsc::channel().0, control);
+        sh.last_rx.store(0, Ordering::Relaxed);
+        sh
+    }
+
+    /// 핑에 실려 온 기기의 상태를 적어 두고, 보낼 답을 돌려준다
+    fn pong(&self, t: u64, audio: bool, screen: (u16, u16)) -> Vec<u8> {
+        self.audio_on.store(audio, Ordering::Relaxed);
+        *self.screen.lock().unwrap() = Some(screen);
+        HostMsg::Pong { t }.encode()
     }
 
     fn send(&self, msg: Vec<u8>) {
@@ -180,31 +211,13 @@ impl Shared {
 /// 인증된 연결로 세션을 실행. 연결이 끝날 때까지 반환하지 않는다.
 ///
 /// 다른 기기가 제어 중이면 그 연결이 끝날 때까지 대기한다 (hub.rs 참고).
-pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
+pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Arc<Hub>) {
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let control = match ch.control.try_clone() {
         Ok(c) => c,
         Err(_) => return,
     };
-    let sh = Arc::new(Shared {
-        stop: AtomicBool::new(false),
-        peer,
-        since_ms: AtomicU64::new(now_ms()),
-        frames: AtomicU64::new(0),
-        bytes: AtomicU64::new(0),
-        size: Mutex::new((0, 0)),
-        last_rx: AtomicU64::new(now_ms()),
-        audio_on: AtomicBool::new(false),
-        audio_queued: AtomicUsize::new(0),
-        tx: tx.clone(),
-        control,
-        inflight: Mutex::new(VecDeque::new()),
-        acked: Condvar::new(),
-        want_key: AtomicBool::new(true),
-        next_monitor: AtomicBool::new(false),
-        mapping: Mutex::new(None),
-        rtt_ms: Mutex::new(0.0),
-    });
+    let sh = Shared::new(peer, tx.clone(), control);
 
     let Channel { mut reader, mut writer, control: _ } = ch;
 
@@ -264,10 +277,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
                         // 오래 기다린 뒤 차례가 왔을 때 '응답 없는 연결'로 보이지 않도록
                         sh.last_rx.store(now_ms(), Ordering::Relaxed);
                         match ClientMsg::decode(&raw) {
-                            Ok(ClientMsg::Ping { t, audio }) => {
-                                sh.audio_on.store(audio, Ordering::Relaxed);
-                                writer.send(&HostMsg::Pong { t }.encode()).is_ok()
-                            }
+                            Ok(ClientMsg::Ping { t, audio, screen }) => writer.send(&sh.pong(t, audio, screen)).is_ok(),
                             Ok(_) => true,
                             Err(_) => false,
                         }
@@ -297,9 +307,8 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
         std::thread::Builder::new().name("writer".into()).spawn(move || writer_loop(writer, rx, sh)).unwrap()
     };
     let video_thread = {
-        let sh = sh.clone();
-        let settings = settings.clone();
-        std::thread::Builder::new().name("video".into()).spawn(move || video_loop(sh, settings)).unwrap()
+        let (sh, settings, hub) = (sh.clone(), settings.clone(), hub.clone());
+        std::thread::Builder::new().name("video".into()).spawn(move || video_loop(sh, settings, hub)).unwrap()
     };
     let audio_thread = settings.audio_kbps.map(|kbps| {
         let sh = sh.clone();
@@ -355,10 +364,7 @@ pub fn run(ch: Channel, peer: SocketAddr, settings: HostSettings, hub: &Hub) {
                 }
             }
             ClientMsg::NextMonitor => sh.next_monitor.store(true, Ordering::Relaxed),
-            ClientMsg::Ping { t, audio } => {
-                sh.audio_on.store(audio, Ordering::Relaxed);
-                sh.send(HostMsg::Pong { t }.encode());
-            }
+            ClientMsg::Ping { t, audio, screen } => sh.send(sh.pong(t, audio, screen)),
         }
     };
     inj.release_all();
@@ -433,32 +439,75 @@ struct Pipeline {
     enc: Option<H264>,
 }
 
+/// 보여 줄 모니터와 그 해상도
+struct Target {
+    index: usize,
+    /// 해상도를 맞춰 본 모니터와 기기의 화면 크기. 같은 조합은 한 번만 맞춘다
+    /// (연결 중에 사용자가 해상도를 직접 바꾸면 그대로 두도록)
+    fitted: Option<(usize, (u16, u16))>,
+    /// 해상도를 바꾼 시각
+    changed_at: Option<Instant>,
+}
+
+impl Target {
+    /// 해상도를 맞출 기기의 화면 크기. 맞추지 않으면 (0, 0)
+    fn screen(sh: &Shared, settings: &HostSettings, hub: &Hub) -> (u16, u16) {
+        // 늘 절반으로 줄여 보내는 설정이면 해상도를 낮춰도 또렷해지지 않는다
+        if settings.downscale == Downscale::Half || !hub.auto_resolution.load(Ordering::Relaxed) {
+            return (0, 0);
+        }
+        sh.screen.lock().unwrap().unwrap_or_default()
+    }
+
+    /// 모니터를 고르고, 필요하면 해상도를 기기에 맞춘다
+    fn monitors(&mut self, sh: &Shared, settings: &HostSettings, hub: &Hub) -> Result<Vec<Monitor>, String> {
+        let list = || match capture::enumerate_monitors() {
+            Ok(l) if l.is_empty() => {
+                Err("연결된 모니터가 없습니다 (모니터를 켜거나 HDMI 더미 플러그를 사용하세요)".to_string())
+            }
+            Ok(l) => Ok(l),
+            Err(e) => Err(format!("모니터 열거 실패: {e}")),
+        };
+        let monitors = list()?;
+        if self.index >= monitors.len() {
+            self.index = 0;
+        }
+        let screen = Self::screen(sh, settings, hub);
+        if self.fitted == Some((self.index, screen)) {
+            return Ok(monitors);
+        }
+        self.fitted = Some((self.index, screen));
+        let as_is = |w: u32, h: u32| {
+            let (w, h) = (w as usize, h as usize);
+            settings.downscale.factor(w, h) == 1 && encodable(w, h)
+        };
+        let key = monitors[self.index].key();
+        if !hub.fit_resolution(sh, &key, screen, as_is) {
+            return Ok(monitors);
+        }
+        self.changed_at = Some(Instant::now());
+        let monitors = list()?;
+        self.index = monitors.iter().position(|m| m.key() == key).unwrap_or(0);
+        self.fitted = Some((self.index, screen));
+        Ok(monitors)
+    }
+
+    /// 해상도를 바꾼 직후인지: 화면이 자리를 잡는 동안에는 캡처가 잠깐 실패할 수 있다
+    fn settling(&self) -> bool {
+        self.changed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+    }
+}
+
 fn open_pipeline(
     sh: &Shared,
     settings: &HostSettings,
-    monitor_index: &mut usize,
+    hub: &Hub,
+    target: &mut Target,
     rare: &mut RareLog,
 ) -> Result<Pipeline, String> {
-    let monitors = capture::enumerate_monitors().map_err(|e| format!("모니터 열거 실패: {e}"))?;
-    if monitors.is_empty() {
-        return Err("연결된 모니터가 없습니다 (모니터를 켜거나 HDMI 더미 플러그를 사용하세요)".into());
-    }
-    if *monitor_index >= monitors.len() {
-        *monitor_index = 0;
-    }
-    let mon = &monitors[*monitor_index];
-    let choose = |w: usize, h: usize| match settings.downscale {
-        Downscale::Off => 1,
-        Downscale::Half => 2,
-        // 세로로 돌린 모니터도 같은 기준으로 (긴 쪽, 짧은 쪽)
-        Downscale::Auto => {
-            if w.max(h) > 3200 || w.min(h) > 2160 {
-                2
-            } else {
-                1
-            }
-        }
-    };
+    let monitors = target.monitors(sh, settings, hub)?;
+    let mon = &monitors[target.index];
+    let choose = |w, h| settings.downscale.factor(w, h);
     // macOS 는 캡처 단계(GPU)에서 미리 줄일 수 있다: pre = 캡처가 이미 줄인 배율
     let want = choose(mon.rect.width().max(0) as usize, mon.rect.height().max(0) as usize);
     let (cap, pre) = capture::open(mon, want as u32).map_err(|e| format!("화면 캡처 시작 실패 ({}): {e}", mon.name))?;
@@ -469,7 +518,7 @@ fn open_pipeline(
     let mut fw = (cap.width as usize / conv) & !1;
     let mut fh = (cap.height as usize / conv) & !1;
     // 인코더 한계(3840x2160)를 넘으면 강제로 축소 (변환 단계는 1/2 축소까지만 지원)
-    if (fw.max(fh) > 3840 || fw.min(fh) > 2160) && conv == 1 {
+    if !encodable(fw, fh) && conv == 1 {
         conv = 2;
         fw = (cap.width as usize / conv) & !1;
         fh = (cap.height as usize / conv) & !1;
@@ -484,7 +533,7 @@ fn open_pipeline(
     });
     rare.log(format!(
         "캡처 시작: 모니터 {}/{} {} {}x{}{}",
-        *monitor_index + 1,
+        target.index + 1,
         monitors.len(),
         mon.name,
         sw,
@@ -495,7 +544,7 @@ fn open_pipeline(
         HostMsg::Hello {
             width: fw as u16,
             height: fh as u16,
-            monitor: *monitor_index as u8,
+            monitor: target.index as u8,
             monitor_count: monitors.len() as u8,
             host_name: settings.host_name.clone(),
         }
@@ -581,7 +630,7 @@ impl RareLog {
     }
 }
 
-fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
+fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     sys::boost_thread();
     // 연결 중에는 절전/화면 꺼짐(→ 잠금화면) 방지. 이미 꺼져 있는 화면은 켠다
     let _awake = sys::KeepAwake::new();
@@ -592,7 +641,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
     let max_inflight = settings.max_inflight.max(1);
     let start = Instant::now();
 
-    let mut monitor_index = settings.monitor;
+    let mut target = Target { index: settings.monitor, fitted: None, changed_at: None };
     let mut pipe: Option<Pipeline> = None;
     let mut cursors = CursorCache::default();
     let mut cursor_visible: Option<bool> = None;
@@ -606,19 +655,36 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings) {
     let mut frames = 0u64;
     let mut bytes = 0u64;
 
+    // 기기의 화면 크기는 연결 직후의 첫 핑에 실려 온다. 잠깐 기다렸다가 해상도를 맞춘 뒤에 첫 화면을 보낸다
+    while hub.auto_resolution.load(Ordering::Relaxed)
+        && sh.screen.lock().unwrap().is_none()
+        && !sh.stop.load(Ordering::Relaxed)
+        && start.elapsed() < Duration::from_millis(500)
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
     while !sh.stop.load(Ordering::Relaxed) {
         if sh.next_monitor.swap(false, Ordering::Relaxed) {
-            monitor_index += 1;
+            target.index += 1;
+            pipe = None;
+        }
+        // 기기의 창이 다른 모니터로 옮겨 갔거나 설정을 켜고 끔
+        if target.fitted.is_some_and(|(_, screen)| screen != Target::screen(&sh, &settings, &hub)) {
             pipe = None;
         }
         if pipe.is_none() {
-            match open_pipeline(&sh, &settings, &mut monitor_index, &mut rare) {
+            match open_pipeline(&sh, &settings, &hub, &mut target, &mut rare) {
                 Ok(p) => {
                     pipe = Some(p);
                     sh.want_key.store(true, Ordering::Relaxed);
                     if last_error.take().is_some() {
                         sh.send(HostMsg::Status { text: String::new() }.encode());
                     }
+                }
+                Err(_) if target.settling() => {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
                 }
                 Err(e) => {
                     if last_error.as_deref() != Some(e.as_str()) {

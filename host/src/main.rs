@@ -17,6 +17,7 @@ mod hub;
 #[cfg(windows)]
 mod oh264;
 mod platform;
+mod resolution;
 mod session;
 mod types;
 
@@ -35,6 +36,7 @@ mod app {
 
     use miles_common::config::{read_text, Config};
     use miles_common::log;
+    use miles_common::presence::default_state_dir;
     use miles_common::secure::{self, HandshakeError};
 
     use crate::encoder::{EncodeSettings, RcMode};
@@ -115,13 +117,8 @@ ctrl_as_command = false
     /// 관리자 권한 없이 켜고 끌 수 있도록 사용자 상태 폴더에 둔다
     /// (Windows: %LOCALAPPDATA%\Miles_Desktop, macOS: ~/Library/Application Support/Miles_Desktop).
     /// 파일이 있으면 접속을 받지 않으며, 컴퓨터를 다시 켜도 꺼진 상태가 유지된다.
-    /// MILES_STATE_DIR 환경 변수가 있으면 그곳 (개발·시험용: 설치된 호스트와 분리)
-    fn state_dir_override() -> Option<PathBuf> {
-        std::env::var_os("MILES_STATE_DIR").map(PathBuf::from)
-    }
-
     fn disabled_flag() -> PathBuf {
-        state_dir_override().unwrap_or_else(sys::default_state_dir).join("host-disabled")
+        default_state_dir().join("host-disabled")
     }
 
     /// 진행 중인 연결(핸드셰이크·대기·세션) 수
@@ -282,7 +279,8 @@ ctrl_as_command = false
                 listen = format!("0.0.0.0:{p}");
             }
         }
-        if state_dir_override().is_none() && sys::already_running() {
+        // MILES_STATE_DIR: 개발·시험용 (설치된 호스트와 분리)
+        if std::env::var_os("MILES_STATE_DIR").is_none() && sys::already_running() {
             // 정상 종료(0): 자동 실행이 '비정상 종료'로 보고 다시 시작하지 않게 한다
             eprintln!("Miles Desktop 호스트가 이미 실행 중입니다. (켜기/끄기는 Miles Desktop 대시보드에서)");
             std::process::exit(0);
@@ -359,6 +357,7 @@ ctrl_as_command = false
                     hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
                 }
             }
+            hub.check_resolution();
             if disabled == Some(true) {
                 std::thread::sleep(Duration::from_millis(400));
                 continue;

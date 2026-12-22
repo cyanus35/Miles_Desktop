@@ -1,4 +1,4 @@
-//! macOS 시스템 기능: 권한 확인(화면 기록, 손쉬운 사용), 절전 방지(caffeinate), 상태 폴더 등.
+//! macOS 시스템 기능: 권한 확인(화면 기록, 손쉬운 사용), 절전 방지(caffeinate), 중복 실행 확인 등.
 
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
@@ -9,6 +9,8 @@ use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
+
+use miles_common::presence::default_state_dir;
 
 use super::ffi::*;
 
@@ -73,12 +75,6 @@ impl Drop for KeepAwake {
             let _ = c.wait();
         }
     }
-}
-
-/// ~/Library/Application Support/Miles_Desktop
-pub fn default_state_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library").join("Application Support").join("Miles_Desktop")
 }
 
 /// 기본 설정 파일: 상태 폴더 (앱 번들 안에는 쓰지 않는다)
@@ -157,19 +153,6 @@ pub fn host_name() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Mac".into())
-}
-
-pub fn tailscale_command() -> Option<Command> {
-    let app = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    if app.exists() {
-        return Some(Command::new(app));
-    }
-    for p in ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"] {
-        if std::path::Path::new(p).exists() {
-            return Some(Command::new(p));
-        }
-    }
-    None
 }
 
 /// 로그(launchd 가 덧붙이기 모드로 연 표준 출력)가 너무 커지면 마지막 부분만 .old.log 로 남기고 비운다.

@@ -2,7 +2,7 @@
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ pub enum NetEvent {
     Disconnected(String),
     Video { seq: u32, width: u16, height: u16, keyframe: bool, data: Vec<u8> },
     /// 소프트웨어 디코딩 경로: 공유 슬롯에 새 프레임이 들어옴
-    #[allow(dead_code)]
+    #[cfg_attr(not(soft), allow(dead_code))]
     SoftFrame { width: u16, height: u16 },
     CursorShape { id: u32, width: u16, height: u16, hot_x: u16, hot_y: u16, rgba: Vec<u8> },
     CursorSet { id: u32 },
@@ -41,7 +41,6 @@ pub enum NetEvent {
 /// 영상 처리 방식
 pub enum VideoSink {
     /// UI 스레드로 전달 (macOS VideoToolbox)
-    #[allow(dead_code)]
     Forward,
     /// 네트워크 스레드에서 바로 디코딩
     #[cfg(soft)]
@@ -49,11 +48,13 @@ pub enum VideoSink {
 }
 
 #[derive(Clone, Copy)]
-pub struct AudioOptions {
+pub struct Options {
     /// 소리를 켠 채로 시작
-    pub on: bool,
+    pub audio: bool,
     /// 5초마다 소리 상태를 로그로
     pub stats: bool,
+    /// 호스트에 알려 줄 화면 크기 ([`NetHandle::set_screen`])
+    pub screen: (u16, u16),
 }
 
 #[derive(Clone)]
@@ -61,6 +62,8 @@ pub struct NetHandle {
     tx: Arc<Mutex<Option<Sender<Vec<u8>>>>>,
     quit: Arc<AtomicBool>,
     audio: Arc<AtomicBool>,
+    /// 화면 크기 (가로 16비트, 세로 16비트)
+    screen: Arc<AtomicU32>,
     /// 핑 시각의 기준
     epoch: Instant,
 }
@@ -83,8 +86,18 @@ impl NetHandle {
         self.send(&self.ping());
     }
 
+    /// 호스트가 해상도를 맞출 화면 크기 (픽셀). (0, 0) 이면 맞추지 않는다. 다음 핑에 실려 간다
+    pub fn set_screen(&self, (w, h): (u16, u16)) {
+        self.screen.store((w as u32) << 16 | h as u32, Ordering::Relaxed);
+    }
+
     fn ping(&self) -> ClientMsg {
-        ClientMsg::Ping { t: self.epoch.elapsed().as_micros() as u64, audio: self.audio() }
+        let s = self.screen.load(Ordering::Relaxed);
+        ClientMsg::Ping {
+            t: self.epoch.elapsed().as_micros() as u64,
+            audio: self.audio(),
+            screen: ((s >> 16) as u16, s as u16),
+        }
     }
 
     pub fn quit(&self) {
@@ -129,18 +142,20 @@ pub fn start(
     proxy: EventLoopProxy<NetEvent>,
     sink: VideoSink,
     state_dir: PathBuf,
-    audio: AudioOptions,
+    opts: Options,
 ) -> NetHandle {
     let handle = NetHandle {
         tx: Arc::new(Mutex::new(None)),
         quit: Arc::new(AtomicBool::new(false)),
-        audio: Arc::new(AtomicBool::new(audio.on)),
+        audio: Arc::new(AtomicBool::new(opts.audio)),
+        screen: Arc::default(),
         epoch: Instant::now(),
     };
+    handle.set_screen(opts.screen);
     let h = handle.clone();
     std::thread::Builder::new()
         .name("net".into())
-        .spawn(move || net_main(addr, key, proxy, sink, h, state_dir, audio.stats))
+        .spawn(move || net_main(addr, key, proxy, sink, h, state_dir, opts.stats))
         .expect("net thread");
     handle
 }
@@ -206,12 +221,9 @@ fn net_main(
         attempt = 0;
         log!("연결됨: {addr}");
 
-        let rdesk_secure_channel = ch;
+        let secure::Channel { mut reader, writer, control } = ch;
         let (wtx, wrx) = mpsc::channel::<Vec<u8>>();
         *h.tx.lock().unwrap() = Some(wtx.clone());
-        let control = rdesk_secure_channel.control.try_clone().ok();
-        let writer = rdesk_secure_channel.writer;
-        let mut reader = rdesk_secure_channel.reader;
         let pinger = h.clone();
         let writer_thread = std::thread::Builder::new()
             .name("writer".into())
@@ -290,9 +302,7 @@ fn net_main(
         player.clear();
         *h.tx.lock().unwrap() = None;
         drop(wtx);
-        if let Some(c) = control {
-            let _ = c.shutdown(std::net::Shutdown::Both);
-        }
+        let _ = control.shutdown(std::net::Shutdown::Both);
         let _ = writer_thread.join();
         log!("{reason}");
         if h.quit.load(Ordering::Relaxed) {

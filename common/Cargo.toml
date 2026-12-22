@@ -9,13 +9,16 @@ description = "Miles Desktop 공통 모듈: 프로토콜, 암호화 채널, 설�
 snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 getrandom = "0.4"
+serde_json = "1"
 # libopus 를 러스트로 옮긴 것: C 컴파일러나 CMake 없이 윈도우·맥에서 똑같이 빌드된다
 unsafe-libopus = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_UI_Shell",
 ] }

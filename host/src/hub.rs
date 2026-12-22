@@ -15,19 +15,16 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use miles_common::proc::output_within;
-use miles_common::{log, presence};
+use miles_common::{autofit, log, now_ms, presence};
 
+use crate::platform::display::System;
+use crate::resolution::Resolution;
 use crate::session::Shared;
 
 /// 이전 연결을 '응답 없음'으로 보는 기준. 정상 연결은 2초마다 핑을 보낸다
 const STALE_MS: u64 = 3000;
-
-pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
 
 pub enum Claim {
     /// 제어권 획득. 같은 기기의 이전 연결이 있으면 함께 반환 (종료시킬 것)
@@ -42,6 +39,9 @@ pub struct Hub {
     waiting: Mutex<Vec<SocketAddr>>,
     /// 대시보드에서 '끄기' 상태
     pub disabled: AtomicBool,
+    /// '최적 해상도 자동 선택' 설정이 켜져 있음
+    pub auto_resolution: AtomicBool,
+    resolution: Mutex<Resolution<System>>,
     /// 대기 포트를 열 수 없음 등 문제 설명 (없으면 빈 문자열)
     note: Mutex<String>,
     events: Mutex<VecDeque<(u64, &'static str, String)>>,
@@ -79,6 +79,7 @@ impl Hub {
     }
 
     pub fn set_state_dir(&self, dir: PathBuf) {
+        self.resolution.lock().unwrap().set_file(dir.join("resolution-changed"));
         let _ = self.state_dir.set(dir);
     }
 
@@ -95,6 +96,36 @@ impl Hub {
                 presence::clear_host_live(d);
             }
         }
+    }
+
+    /// `sh` 의 기기 화면 크기에 맞게 모니터의 해상도를 바꾼다. (0, 0) 이면 원래대로. 반환: 바꿨는지
+    pub fn fit_resolution(&self, sh: &Shared, monitor: &str, screen: (u16, u16), as_is: impl Fn(u32, u32) -> bool) -> bool {
+        let mut r = self.resolution.lock().unwrap();
+        // 끝난 연결이 다음 연결에 맞춘 해상도를 되돌리지 않도록
+        if sh.stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let notes = r.fit(monitor, screen, as_is);
+        drop(r);
+        self.resolution_events(notes)
+    }
+
+    /// 설정을 읽고, 연결이 끝났으면 바꿔 둔 해상도를 되돌린다 (주 루프가 계속 부른다)
+    pub fn check_resolution(&self) {
+        let Some(dir) = self.state_dir.get() else { return };
+        self.auto_resolution.store(autofit::enabled(dir), Ordering::Relaxed);
+        let active = self.holder().is_some();
+        let off = self.disabled.load(Ordering::SeqCst);
+        let notes = self.resolution.lock().unwrap().tick(Instant::now(), active, off);
+        self.resolution_events(notes);
+    }
+
+    fn resolution_events(&self, notes: Vec<String>) -> bool {
+        let any = !notes.is_empty();
+        for text in notes {
+            self.event("res", text);
+        }
+        any
     }
 
     pub fn set_note(&self, s: &str) {
@@ -160,26 +191,12 @@ impl Hub {
     }
 }
 
-/// 주소 → Tailscale 기기 이름 (관리 페이지에 보이는 이름). 모르면 주소 그대로
+/// 화면에 보여 줄 기기 이름. 모르면 주소 그대로
 pub fn device_name(ip: std::net::IpAddr) -> String {
     if ip.is_loopback() {
         return "이 PC".into();
     }
-    let ip_s = ip.to_string();
-    let Some(mut cmd) = crate::platform::sys::tailscale_command() else { return ip_s };
-    let Some(out) = output_within(cmd.args(["status", "--json"]), Duration::from_secs(3)) else { return ip_s };
-    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&out) else { return ip_s };
-    let peers = j["Peer"].as_object().into_iter().flat_map(|m| m.values());
-    for n in peers {
-        let has = n["TailscaleIPs"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some(&ip_s)));
-        if has {
-            let first = n["DNSName"].as_str().unwrap_or("").split('.').next().unwrap_or("");
-            if !first.is_empty() {
-                return first.to_string();
-            }
-        }
-    }
-    ip_s
+    miles_common::tailscale::device_name(ip).unwrap_or_else(|| ip.to_string())
 }
 
 fn esc(s: &str) -> String {

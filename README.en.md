@@ -149,6 +149,14 @@ The microphone is never sent.
 
 Text can be copied and pasted in both directions. Text you copy locally is passed to the other side when you click into the remote window.
 
+### Automatic resolution
+
+If the other device has a bigger screen than the one you're using, its resolution is lowered to match yours while you're connected.
+You're no longer looking at a large screen squeezed into a small one, so text is bigger and sharper. A few seconds after you disconnect, the original resolution comes back.
+
+There's nothing to turn on, as long as both devices run 0.7.0 or later. If the other screen is smaller, or has no resolution that fits, nothing changes.
+Rather keep the resolution as it is? Click the gear button at the top right of the dashboard and turn off **Choose the best resolution automatically**. Turning it off on either device is enough.
+
 ### If the text looks small
 
 The remote screen is scaled down to fit the window. If text feels small, go full screen, or raise **Settings → System → Display → Scale** on the remote Windows PC to 150% or more. Raising the scale helps the most.
@@ -182,6 +190,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 | `capture_system_keys` | `true` | (Windows) send Win, Alt+Tab and similar keys to the other PC |
 | `scroll_speed` | `1.0` | Scroll speed |
 | `audio` | `true` | Play the other device's sound. `false` starts muted |
+| `auto_resolution` | `true` | Match the other screen's resolution to this device. If it's turned off in the dashboard, `true` here has no effect |
 | `fullscreen` | `false` | Start in full screen |
 
 ## Troubleshooting

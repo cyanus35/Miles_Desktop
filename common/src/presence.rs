@@ -25,8 +25,8 @@ pub fn default_state_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
+        local_appdata()
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
             .unwrap_or_else(std::env::temp_dir)
             .join("Miles_Desktop")
     }
@@ -38,6 +38,19 @@ pub fn default_state_dir() -> PathBuf {
             .join("Library")
             .join("Application Support")
             .join("Miles_Desktop")
+    }
+}
+
+/// 작업 스케줄러로 실행되면 LOCALAPPDATA 환경 변수가 없을 수 있으므로 Windows 에 직접 묻는다.
+#[cfg(windows)]
+fn local_appdata() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.map(PathBuf::from)
     }
 }
 

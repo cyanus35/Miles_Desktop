@@ -131,11 +131,11 @@ mod tests {
 
     #[test]
     fn normalize_single_monitor() {
-        let r = IRect { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let r = IRect { left: 0, top: 0, right: 1920, bottom: 1080 };
         let m = Mapping { scale: 1, monitor: r, virt: r };
         assert_eq!(m.normalize(0, 0), (0, 0));
-        assert_eq!(m.normalize(2559, 1439), (65535, 65535));
-        let (x, _) = m.normalize(1280, 0);
+        assert_eq!(m.normalize(1919, 1079), (65535, 65535));
+        let (x, _) = m.normalize(960, 0);
         assert!((x - 32780).abs() < 30, "{x}");
     }
 

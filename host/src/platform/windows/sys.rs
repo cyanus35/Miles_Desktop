@@ -1,15 +1,13 @@
-//! Windows 시스템 기능: 프로세스 설정, 절전 방지, 상태 폴더, 중복 실행 확인 등.
+//! Windows 시스템 기능: 프로세스 설정, 절전 방지, 중복 실행 확인 등.
 
 use std::net::TcpListener;
 use std::os::windows::io::AsRawSocket;
 use std::path::PathBuf;
-use std::process::Command;
 
 use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, SOCKET, WSAPOLLFD};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetPriorityClass, SetThreadPriority,
@@ -17,9 +15,6 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT};
-use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 프로그램 시작 시 한 번
 pub fn init_process() {
@@ -68,27 +63,10 @@ impl Drop for KeepAwake {
     }
 }
 
-/// 작업 스케줄러로 실행되면 LOCALAPPDATA 환경 변수가 없을 수 있으므로 Windows 에 직접 묻는다.
-fn local_appdata() -> Option<PathBuf> {
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.map(PathBuf::from)
-    }
-}
-
-/// 대시보드와 주고받는 상태 폴더 (%LOCALAPPDATA%\Miles_Desktop)
-pub fn default_state_dir() -> PathBuf {
-    local_appdata()
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .unwrap_or_else(crate::platform::exe_dir)
-        .join("Miles_Desktop")
-}
-
 /// 기본 설정 파일: 실행 파일 옆 (설치 폴더)
 pub fn default_config_path() -> PathBuf {
-    crate::platform::exe_dir().join("Miles_Desktop_Host.conf")
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.with_file_name("Miles_Desktop_Host.conf")
 }
 
 /// 새 접속이 올 때까지 최대 `timeout_ms` 동안 잠든다. 접속이 왔으면 true (오류일 때도: 이유는 accept 가 알려 준다)
@@ -152,20 +130,4 @@ pub fn permission_warnings() -> Vec<String> {
 /// 다른 기기에 보여줄 이 컴퓨터 이름
 pub fn host_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into())
-}
-
-/// `tailscale` 명령 (설치되어 있지 않으면 None). 콘솔 창이 뜨지 않게 실행한다.
-pub fn tailscale_command() -> Option<Command> {
-    use std::os::windows::process::CommandExt;
-    let exe = std::env::var_os("ProgramFiles")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "C:\\Program Files".into())
-        .join("Tailscale")
-        .join("tailscale.exe");
-    if !exe.exists() {
-        return None;
-    }
-    let mut c = Command::new(exe);
-    c.creation_flags(CREATE_NO_WINDOW);
-    Some(c)
 }

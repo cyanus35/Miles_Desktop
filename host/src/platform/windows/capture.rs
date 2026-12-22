@@ -36,6 +36,13 @@ pub struct Monitor {
     pub name: String,
 }
 
+impl Monitor {
+    /// `display` 에서 이 모니터를 가리키는 이름
+    pub fn key(&self) -> String {
+        self.name.clone()
+    }
+}
+
 fn irect(r: RECT) -> IRect {
     IRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
 }

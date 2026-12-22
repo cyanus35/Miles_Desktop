@@ -37,21 +37,6 @@ impl RcMode {
     }
 }
 
-impl Default for EncodeSettings {
-    fn default() -> Self {
-        EncodeSettings {
-            bitrate_kbps: 20_000,
-            fps: 60,
-            qp_min: 12,
-            qp_max: 36,
-            rc: RcMode::Bitrate,
-            threads: 4,
-            complexity: 0,
-            screen: false,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct EncodeError(pub String);
 

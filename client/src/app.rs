@@ -12,7 +12,7 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, CustomCursor, Fullscreen, Window, WindowId};
 
 use miles_common::clip::ClipSync;
-use miles_common::log;
+use miles_common::{autofit, log};
 use miles_common::proto::{button, ClientMsg};
 
 use crate::keymap::{map_key, KeyOptions, Mapped};
@@ -28,11 +28,13 @@ pub struct ClientOptions {
     /// 원격 컴퓨터의 소리를 켠 채로 시작
     pub audio: bool,
     pub view_only: bool,
-    #[allow(dead_code)]
+    /// 호스트가 해상도를 이 화면에 맞추게 한다 (대시보드의 '최적 해상도 자동 선택' 이 꺼져 있으면 이 값과 상관없이 맞추지 않음)
+    pub auto_resolution: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub soft: bool,
     pub fullscreen: bool,
     /// Windows: 창이 활성일 때 Win 키·Alt+Tab 같은 시스템 단축키도 원격으로 보낸다
-    #[allow(dead_code)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub capture_keys: bool,
     /// 연결 전 창 제목에 쓸 기기 이름 (대시보드가 넘겨줌)
     pub name: String,
@@ -83,9 +85,7 @@ pub struct App {
     win_down: Option<u16>,
     swallowed: HashSet<KeyCode>,
     /// Windows 훅 경로: 눌려 있는 (스캔코드, 확장) / 단축키로 쓰여 떼기를 보내지 않을 키
-    #[allow(dead_code)]
     raw_held: HashSet<(u16, bool)>,
-    #[allow(dead_code)]
     raw_swallowed: HashSet<(u16, bool)>,
     scroll_acc: (f64, f64),
     /// 창 안에 있는 포인터의 자리 (창 좌표)
@@ -99,7 +99,6 @@ pub struct App {
 
     // 클립보드 / Caps Lock (macOS, Windows)
     clip: ClipSync,
-    #[allow(dead_code)]
     caps: Option<bool>,
     next_poll: Instant,
     #[cfg(target_os = "macos")]
@@ -456,6 +455,22 @@ impl App {
         }
     }
 
+    /// 호스트가 해상도를 맞출 크기: 창이 있는 모니터의 픽셀 수. 맞추지 않을 때는 (0, 0)
+    fn screen_size(&self) -> Option<(u16, u16)> {
+        if self.opts.view_only || !self.opts.auto_resolution || !autofit::enabled(&self.opts.state_dir) {
+            return Some((0, 0));
+        }
+        let mon = self.window.as_ref()?.current_monitor()?;
+        let (w, h) = (mon.size().width, mon.size().height);
+        // 맥은 바탕 화면을 실제보다 많은 픽셀로 그린 뒤 줄여서 보여 주기도 한다: 그때는 실제 픽셀 수가 기준이다
+        #[cfg(target_os = "macos")]
+        let (w, h) = {
+            use winit::platform::macos::MonitorHandleExtMacOS;
+            crate::mac::sys::native_pixels(mon.native_id()).filter(|n| n.0 < w).unwrap_or((w, h))
+        };
+        Some((w.min(u16::MAX as u32) as u16, h.min(u16::MAX as u32) as u16))
+    }
+
     fn fit_window_once(&mut self, fw: u32, fh: u32) {
         if self.sized_once {
             return;
@@ -565,7 +580,11 @@ impl ApplicationHandler<NetEvent> for App {
             self.proxy.clone(),
             sink,
             self.opts.state_dir.clone(),
-            net::AudioOptions { on: self.opts.audio, stats: self.opts.stats },
+            net::Options {
+                audio: self.opts.audio,
+                stats: self.opts.stats,
+                screen: self.screen_size().unwrap_or_default(),
+            },
         ));
     }
 
@@ -781,6 +800,10 @@ impl ApplicationHandler<NetEvent> for App {
                 return;
             }
             NetEvent::Rtt(r) => {
+                // 핑의 답이 올 때마다(2초) 화면 크기를 다시 본다: 창을 다른 모니터로 옮기거나 설정을 바꾸면 다음 핑에 실려 간다
+                if let (Some(n), Some(screen)) = (&self.net, self.screen_size()) {
+                    n.set_screen(screen);
+                }
                 self.rtt = Some(match self.rtt {
                     Some(old) => old * 0.6 + r * 0.4,
                     None => r,

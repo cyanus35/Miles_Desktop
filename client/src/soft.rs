@@ -12,6 +12,8 @@ use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use winit::window::Window;
 
+use miles_common::has_avx2;
+
 #[derive(Default)]
 pub struct SoftFrame {
     pub width: usize,
@@ -101,14 +103,6 @@ struct Planes<'a> {
     su: usize,
     sv: usize,
     w: usize,
-}
-
-/// 한 번에 많은 픽셀을 계산하는 명령(AVX2)을 이 CPU 에서 쓸 수 있는지
-fn has_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return is_x86_feature_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
 }
 
 /// BT.709 제한 범위 → RGB (호스트 convert.rs 의 역변환). `out` 은 y0 행부터.
