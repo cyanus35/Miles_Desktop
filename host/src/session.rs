@@ -51,8 +51,6 @@ impl HostSettings {
 
 /// 보내기 큐에 쌓아 둘 소리 패킷 수 (20ms 단위, 0.5초)
 const MAX_AUDIO_QUEUED: usize = 25;
-/// 회선이 아무리 멀어도 응답을 기다리지 않고 보낼 프레임 수는 이만큼까지
-const MAX_AHEAD: usize = 16;
 
 /// 세션 스레드들이 공유하는 상태.
 pub struct Shared {
@@ -143,10 +141,9 @@ impl Shared {
         self.rate.lock().unwrap().as_ref().map(Bitrate::kbps)
     }
 
-    /// 응답을 기다리지 않고 보낼 프레임 수: 설정한 수에, 회선이 멀면 그만큼 더
-    fn max_inflight(&self, setting: usize) -> usize {
-        let ahead = self.rate.lock().unwrap().as_ref().map_or(0, Bitrate::ahead);
-        setting.max((setting + ahead).min(MAX_AHEAD))
+    /// 응답을 기다리지 않고 보낼 프레임 수: 설정한 수, 회선이 멀면 그 거리에 맞는 수
+    fn window(&self, setting: usize) -> usize {
+        self.rate.lock().unwrap().as_ref().map_or(setting, |r| r.window(setting))
     }
 
     /// 지난번에 물은 뒤로 회선이 어땠는지: 응답에 걸린 시간들(ms)과 멈춰 있던 시간
@@ -186,22 +183,33 @@ impl Shared {
         }
     }
 
-    /// 보내 둔 프레임이 `max` 개보다 적어질 때까지 최대 `timeout` 동안 기다린다. ACK 가 오면 바로 깨어난다.
-    /// 반환: 지금 새 프레임을 보내도 되는지
-    fn wait_for_ack(&self, max: usize, timeout: Duration) -> bool {
+    /// 새 프레임을 보내도 될 때까지 최대 `timeout` 동안 기다린다. ACK 가 오면 바로 깨어난다.
+    /// `setting` = 설정한, 응답을 기다리지 않고 보낼 프레임 수. 반환: 지금 보내도 되는지
+    fn wait_for_ack(&self, setting: usize, timeout: Duration) -> bool {
+        let start = Instant::now();
+        // 보내도 되는 수는 ACK 가 올 때마다 달라질 수 있다
+        let full = |q: &mut VecDeque<_>| {
+            Self::drop_lost(q);
+            q.len() >= self.window(setting)
+        };
         let q = self.inflight.lock().unwrap();
-        let (q, _) = self
-            .acked
-            .wait_timeout_while(q, timeout, |q| {
-                Self::drop_lost(q);
-                q.len() >= max && !self.stop.load(Ordering::Relaxed)
-            })
-            .unwrap();
-        q.len() < max
+        let (mut q, _) =
+            self.acked.wait_timeout_while(q, timeout, |q| full(q) && !self.stop.load(Ordering::Relaxed)).unwrap();
+        let ready = !full(&mut q);
+        if let Some(rate) = self.rate.lock().unwrap().as_mut().filter(|_| !timeout.is_zero()) {
+            rate.waited(start.elapsed());
+        }
+        ready
     }
 
     fn push_inflight(&self, seq: u32, bytes: usize) {
-        self.inflight.lock().unwrap().push_back((seq, Instant::now(), bytes));
+        let mut q = self.inflight.lock().unwrap();
+        if q.is_empty() {
+            if let Some(rate) = self.rate.lock().unwrap().as_mut() {
+                rate.drained();
+            }
+        }
+        q.push_back((seq, Instant::now(), bytes));
     }
 
     fn ack(&self, seq: u32) {
@@ -633,6 +641,7 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
     const TINY: usize = 500;
     let refine_delay = Duration::from_millis(90);
     let max_kbps = settings.encode.bitrate_kbps;
+    let max_inflight = settings.max_inflight.max(1);
     let start = Instant::now();
     if settings.encode.rc != RcMode::Quality {
         *sh.rate.lock().unwrap() = Some(Bitrate::new(max_kbps, settings.encode.fps));
@@ -705,7 +714,6 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
             std::thread::sleep(wait);
         }
         let now = Instant::now();
-        let max_inflight = sh.max_inflight(settings.max_inflight.max(1));
         let want = p.cap.has_image()
             && (p.cap.has_dirty() || sh.want_key.load(Ordering::Relaxed) || (refine_left > 0 && now >= refine_at));
         if want {

@@ -5,7 +5,7 @@
 멀리 있는 기기에 연결했을 때와 회선이 좋지 않을 때 화면이 느리던 문제를 고쳤습니다.
 
 - 인터넷으로 멀리 있는 기기에 연결해도 화면이 부드럽게 움직입니다. 지금까지는 거리가 멀수록 1초에 넘어오는 장수가 크게 줄었습니다.
-- 처음부터 느린 회선으로 연결하면 화면이 1초에 몇 장씩만 넘어오던 문제를 고쳤습니다.
+- 회선이 처음부터 느리거나 도중에 느려지면 화면이 1초에 몇 장씩만 넘어오던 문제를 고쳤습니다.
 - 무선 연결이 잠깐씩 멈출 때 화질까지 크게 떨어지던 문제를 고쳤습니다. 멈춤 자체는 프로그램이 없앨 수 없습니다. 화면이 자주 멈칫한다면 README의 "잘 안 될 때"를 봐 주세요.
 - 공유 쪽 로그의 `영상:` 줄에 화면이 1초에 몇 번 바뀌었는지, 회선이 얼마나 멈춰 있었는지도 나옵니다. 화면이 느릴 때 이유를 찾기 쉬워졌습니다.
 - 공유하는 기기만 새 버전으로 올려도 됩니다. 0.5부터 0.7.1까지의 버전과도 그대로 연결됩니다.
@@ -13,7 +13,7 @@
 This one fixes a slow picture over long distances and on poor connections.
 
 - The picture stays smooth when the other device is far away. Until now, the farther away it was, the fewer frames got through.
-- Fixed only a few frames per second getting through when the connection was slow from the start.
+- Fixed only a few frames per second getting through when the connection was slow from the start or slowed down along the way.
 - When Wi-Fi stalls for a moment, the picture no longer turns blurry as well. The program can't get rid of the stalls themselves, so if the picture keeps freezing, have a look at "Troubleshooting" in the README.
 - The `영상:` lines in the sharing log now also show how many times per second the screen changed and how long the connection stood still, which makes it easier to see why a picture is slow.
 - Updating only the device you share is enough. 0.7.2 still connects to 0.5 through 0.7.1.
