@@ -12,8 +12,6 @@ It only sends what you actually need: the screen and sound, keyboard, mouse and 
 
 <img src="docs/images/main-en.jpg" alt="An office PC's screen open in a window on a laptop">
 
-<sub>Using an office PC from a laptop. All pictures here were taken on virtual machines, and the device names and addresses are made up.</sub>
-
 - Runs on Windows 10/11 and macOS (Intel and Apple silicon), in any combination: Windows to Windows, Mac to Mac, or across.
 - Only the parts of the screen that change are sent, so an idle screen costs almost nothing.
 - Every connection is encrypted with an access key.
