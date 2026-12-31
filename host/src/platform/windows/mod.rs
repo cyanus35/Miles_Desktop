@@ -8,5 +8,6 @@ pub mod input;
 mod pointer;
 pub mod sys;
 mod turn;
+pub mod virtual_monitor;
 
 pub use crate::oh264::H264;

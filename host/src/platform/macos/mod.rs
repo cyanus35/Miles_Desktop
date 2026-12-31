@@ -12,5 +12,6 @@ mod encoder;
 mod ffi;
 pub mod input;
 pub mod sys;
+pub mod virtual_monitor;
 
 pub use encoder::H264;

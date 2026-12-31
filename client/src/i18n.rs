@@ -363,6 +363,36 @@ pub fn host_status(s: &str) -> String {
             );
         }
     }
+    if s.starts_with("모니터가 꺼져 있거나 연결되어 있지 않아서 가상 모니터를") {
+        return tr(
+            [
+                "",
+                "远程设备的显示器已关闭或未连接 · 正在开启虚拟显示器",
+                "接続先のモニターがオフか未接続です · 仮想モニターをオンにしています",
+                "The remote device has no monitor on · turning on a virtual one",
+                "На удалённом устройстве нет включённого монитора · включается виртуальный",
+                "El equipo remoto no tiene ningún monitor encendido · activando uno virtual",
+                "Am entfernten Gerät ist kein Monitor eingeschaltet · ein virtueller wird eingeschaltet",
+                "Aucun moniteur n'est allumé sur l'appareil distant · activation d'un moniteur virtuel",
+            ],
+            &[],
+        );
+    }
+    if s.starts_with("모니터가 꺼져 있거나 연결되어 있지 않아서 화면을") {
+        return tr(
+            [
+                "",
+                "远程设备的显示器已关闭或未连接，无法发送画面 · 打开显示器后将继续",
+                "接続先のモニターがオフか未接続のため、画面を送信できません · モニターをオンにすると再開します",
+                "The remote device has no monitor on, so there is no picture · continues when a monitor is turned on",
+                "На удалённом устройстве нет включённого монитора, поэтому нет изображения · оно появится, когда монитор включат",
+                "El equipo remoto no tiene ningún monitor encendido y no hay imagen · continuará cuando se encienda un monitor",
+                "Am entfernten Gerät ist kein Monitor eingeschaltet, daher gibt es kein Bild · es geht weiter, sobald ein Monitor eingeschaltet wird",
+                "Aucun moniteur n'est allumé sur l'appareil distant, il n'y a donc pas d'image · reprise dès qu'un moniteur est allumé",
+            ],
+            &[],
+        );
+    }
     s.to_string()
 }
 
@@ -409,6 +439,14 @@ mod tests {
         assert_eq!(
             host_status("다른 기기(laptop)가 사용 중입니다 · 사용이 끝나면 자동으로 연결됩니다"),
             "Another device (laptop) is using it · connects automatically when it is free"
+        );
+        assert_eq!(
+            host_status("모니터가 꺼져 있거나 연결되어 있지 않아서 가상 모니터를 켜는 중입니다"),
+            "The remote device has no monitor on · turning on a virtual one"
+        );
+        assert_eq!(
+            host_status("모니터가 꺼져 있거나 연결되어 있지 않아서 화면을 보낼 수 없습니다 · 모니터를 켜면 이어집니다"),
+            "The remote device has no monitor on, so there is no picture · continues when a monitor is turned on"
         );
         assert_eq!(host_status("모르는 문장"), "모르는 문장");
         set("de");
