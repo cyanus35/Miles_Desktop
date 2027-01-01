@@ -7,7 +7,7 @@
 ;  - C:\Program Files\Miles_Desktop 에 대시보드·공유·연결 프로그램을 설치
 ;  - (선택, 기본) install-autostart.ps1 로 공유 프로그램 자동 실행 + 방화벽 규칙 등록
 ;  - (선택) 전원 연결 시 절전 모드 끄기
-;  - (선택) 모니터가 없을 때 쓸 가상 모니터 드라이버 등록 (virtual-monitor 폴더)
+;  - (선택) 모니터를 연결하지 않고 쓰는 PC를 위한 가상 모니터 드라이버 등록 (virtual-monitor 폴더)
 ;  - 시작 메뉴·바탕화면 바로가기, '앱 및 기능' 의 제거 항목
 ; 업데이트: 같은 설치 프로그램의 새 버전을 실행하면 실행 중인 프로그램을 닫고 덮어쓴다 (접속 키·설정 유지).
 ; 제거: 자동 실행·방화벽 규칙·가상 모니터 드라이버를 지우고 설치 폴더(접속 키 설정 파일 포함)를 지운다.
@@ -79,13 +79,13 @@ russian.TaskNoSleep=Не переходить в спящий режим при 
 spanish.TaskNoSleep=No suspender mientras esté conectado a la corriente (para no cortar las sesiones remotas)
 german.TaskNoSleep=Im Netzbetrieb nicht in den Energiesparmodus wechseln (damit Fernsitzungen nicht abbrechen)
 french.TaskNoSleep=Ne pas mettre en veille sur secteur (pour ne pas interrompre les sessions à distance)
-english.TaskVirtualMonitor=Keep this PC usable even when its monitor is off or unplugged (installs a virtual monitor driver)
-korean.TaskVirtualMonitor=모니터가 꺼져 있거나 연결되어 있지 않아도 이 PC를 쓸 수 있게 하기 (가상 모니터 드라이버 설치)
-japanese.TaskVirtualMonitor=モニターがオフや未接続でもこの PC を使えるようにする（仮想モニターのドライバーをインストール）
-russian.TaskVirtualMonitor=Работать с этим ПК, даже если монитор выключен или не подключён (установка драйвера виртуального монитора)
-spanish.TaskVirtualMonitor=Poder usar este PC aunque el monitor esté apagado o desconectado (instala un controlador de monitor virtual)
-german.TaskVirtualMonitor=Diesen PC auch bei ausgeschaltetem oder fehlendem Monitor nutzen (installiert einen Treiber für einen virtuellen Monitor)
-french.TaskVirtualMonitor=Pouvoir utiliser ce PC même si le moniteur est éteint ou débranché (installe un pilote de moniteur virtuel)
+english.TaskVirtualMonitor=Install a virtual monitor driver (for PCs that run without a monitor)
+korean.TaskVirtualMonitor=가상 모니터 드라이버 설치하기 (모니터를 연결하지 않고 쓰는 PC용)
+japanese.TaskVirtualMonitor=仮想モニターのドライバーをインストールする（モニターを接続せずに使う PC 向け）
+russian.TaskVirtualMonitor=Установить драйвер виртуального монитора (для ПК, работающих без монитора)
+spanish.TaskVirtualMonitor=Instalar un controlador de monitor virtual (para PC que funcionan sin monitor)
+german.TaskVirtualMonitor=Treiber für einen virtuellen Monitor installieren (für PCs, die ohne Monitor laufen)
+french.TaskVirtualMonitor=Installer un pilote de moniteur virtuel (pour les PC utilisés sans moniteur)
 english.StatusVirtualMonitor=Setting up the virtual monitor... (the screen may flicker for a moment)
 korean.StatusVirtualMonitor=가상 모니터를 준비하는 중... (화면이 잠깐 깜빡일 수 있습니다)
 japanese.StatusVirtualMonitor=仮想モニターを準備しています...（画面が一瞬ちらつくことがあります）
@@ -93,13 +93,13 @@ russian.StatusVirtualMonitor=Настройка виртуального мон�
 spanish.StatusVirtualMonitor=Preparando el monitor virtual... (la pantalla puede parpadear un momento)
 german.StatusVirtualMonitor=Virtueller Monitor wird eingerichtet... (der Bildschirm kann kurz flackern)
 french.StatusVirtualMonitor=Préparation du moniteur virtuel... (l'écran peut clignoter un instant)
-english.VirtualMonitorFailed=The virtual monitor could not be set up. Everything else works, but this PC cannot be used remotely while its monitor is off. To try again, run this installer once more.
-korean.VirtualMonitorFailed=가상 모니터를 준비하지 못했습니다. 다른 기능은 그대로 쓸 수 있지만, 모니터가 꺼져 있을 때는 이 PC의 화면이 보이지 않습니다. 다시 해 보려면 이 설치 프로그램을 한 번 더 실행하세요.
-japanese.VirtualMonitorFailed=仮想モニターを準備できませんでした。ほかの機能はそのまま使えますが、モニターがオフのときはこの PC の画面が表示されません。もう一度試すには、このインストーラーを再実行してください。
-russian.VirtualMonitorFailed=Не удалось настроить виртуальный монитор. Всё остальное работает, но пока монитор выключен, экран этого ПК не будет виден. Чтобы попробовать снова, запустите этот установщик ещё раз.
-spanish.VirtualMonitorFailed=No se pudo preparar el monitor virtual. Todo lo demás funciona, pero la pantalla de este PC no se verá mientras el monitor esté apagado. Para volver a intentarlo, ejecute este instalador otra vez.
-german.VirtualMonitorFailed=Der virtuelle Monitor konnte nicht eingerichtet werden. Alles andere funktioniert, aber der Bildschirm dieses PCs ist nicht zu sehen, solange der Monitor ausgeschaltet ist. Führen Sie dieses Installationsprogramm erneut aus, um es noch einmal zu versuchen.
-french.VirtualMonitorFailed=Le moniteur virtuel n'a pas pu être préparé. Tout le reste fonctionne, mais l'écran de ce PC ne sera pas visible tant que le moniteur est éteint. Pour réessayer, relancez ce programme d'installation.
+english.VirtualMonitorFailed=The virtual monitor could not be set up. Everything else works as usual. To try again, run this installer once more.
+korean.VirtualMonitorFailed=가상 모니터를 준비하지 못했습니다. 다른 기능은 그대로 쓸 수 있습니다. 다시 해 보려면 이 설치 프로그램을 한 번 더 실행하세요.
+japanese.VirtualMonitorFailed=仮想モニターを準備できませんでした。ほかの機能はそのまま使えます。もう一度試すには、このインストーラーを再実行してください。
+russian.VirtualMonitorFailed=Не удалось настроить виртуальный монитор. Всё остальное работает как обычно. Чтобы попробовать снова, запустите этот установщик ещё раз.
+spanish.VirtualMonitorFailed=No se pudo preparar el monitor virtual. Todo lo demás funciona como siempre. Para volver a intentarlo, ejecute este instalador otra vez.
+german.VirtualMonitorFailed=Der virtuelle Monitor konnte nicht eingerichtet werden. Alles andere funktioniert wie gewohnt. Führen Sie dieses Installationsprogramm erneut aus, um es noch einmal zu versuchen.
+french.VirtualMonitorFailed=Le moniteur virtuel n'a pas pu être préparé. Tout le reste fonctionne comme d'habitude. Pour réessayer, relancez ce programme d'installation.
 english.StatusSharing=Registering the sharing service...
 korean.StatusSharing=공유 프로그램을 등록하는 중...
 japanese.StatusSharing=共有プログラムを登録しています...

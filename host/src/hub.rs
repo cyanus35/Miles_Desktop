@@ -122,9 +122,10 @@ impl Hub {
         self.headless.lock().unwrap().plugged().map(str::to_string)
     }
 
-    /// 모니터가 없어졌거나 돌아와서 가상 모니터를 꽂거나 뺄 때인지 (연결해 있는 동안 1초마다 부른다)
-    pub fn monitor_due(&self) -> Due {
-        self.headless.lock().unwrap().due(Instant::now())
+    /// 모니터가 없어졌거나 돌아와서 가상 모니터를 꽂거나 뺄 때인지 (연결해 있는 동안 1초마다 부른다).
+    /// `drawn` = 모니터가 없는데도 오고 있는 화면의 크기
+    pub fn monitor_due(&self, drawn: Option<(u32, u32)>) -> Due {
+        self.headless.lock().unwrap().due(Instant::now(), drawn)
     }
 
     /// `sh` 의 기기에 맞는 가상 모니터를 꽂는다. 몇 초 걸린다

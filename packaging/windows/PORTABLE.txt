@@ -12,7 +12,7 @@
 포터블 버전은 로그인할 때 자동으로 켜지지 않습니다. 자동으로 켜지게 하고 싶다면 설치 버전을 쓰거나,
 관리자 PowerShell에서 이 폴더의 install-autostart.ps1을 실행하세요. 되돌릴 때는 uninstall-autostart.ps1을 실행하면 됩니다.
 
-모니터가 꺼져 있거나 없는 PC를 원격으로 쓰려면 설치 버전이 필요합니다. 포터블 버전에는 가상 모니터가 들어 있지 않습니다.
+모니터를 아예 연결하지 않고 쓰는 PC라면 설치 버전을 쓰세요. 포터블 버전에는 가상 모니터가 들어 있지 않습니다.
 
 언어, 테마, 저장한 기기 같은 설정은 %LOCALAPPDATA%\Miles_Desktop에 저장됩니다.
 한 PC에서 설치 버전과 포터블 버전을 같이 쓰지는 마세요.
@@ -34,7 +34,7 @@ This version runs straight from this folder, no installation needed.
 The portable version doesn't start on its own when you sign in. For that, use the installer, or run
 install-autostart.ps1 from this folder in an admin PowerShell. Run uninstall-autostart.ps1 to undo it.
 
-To use a PC whose monitor is off or missing, you need the installer. The portable version doesn't include the virtual monitor.
+For a PC that never has a monitor connected, use the installer. The portable version doesn't include the virtual monitor.
 
 Settings such as language, theme and saved devices are kept in %LOCALAPPDATA%\Miles_Desktop.
 Don't use the installed and the portable version on the same PC.

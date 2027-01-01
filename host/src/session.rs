@@ -723,7 +723,8 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         }
         // 모니터가 없어졌거나 돌아왔는지
         if Instant::now() >= monitor_check {
-            let due = hub.monitor_due();
+            let drawn = pipe.as_mut().and_then(|p| p.cap.draw_alone());
+            let due = hub.monitor_due(drawn);
             match due {
                 Due::PlugIn => {
                     notice.show(PLUGGING_IN);

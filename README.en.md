@@ -48,7 +48,7 @@ Run setup.exe and follow along. You'll be asked about these options:
 
 - **Let other devices control this PC** (on by default): starts sharing when you sign in, and adds a firewall rule that only lets in connections from Tailscale and your local network. Turn it off if this PC will only connect out.
 - **Do not sleep while plugged in**: keeps the PC awake while you use it remotely.
-- **Keep this PC usable even when its monitor is off or unplugged**: installs a virtual monitor that steps in when there is no real one. See [Using a PC without a monitor](#using-a-pc-without-a-monitor) below.
+- **Install a virtual monitor driver**: for PCs that never have a monitor connected. You don't need it if the monitor is just switched off. See [Using a PC without a monitor](#using-a-pc-without-a-monitor) below.
 
 The first install creates an access key. You'll find it, with a copy button, on the **Share this device** tab.
 That's also where you can see who is connected and how well the picture is getting through.
@@ -191,11 +191,14 @@ Rather keep the resolution as it is? Click the gear button at the top right of t
 
 ### Using a PC without a monitor
 
-The computer you share can be used even when its monitor is off, or when it has none at all.
-Connect and wait a few seconds: a virtual monitor is turned on in its place, and that's what you see. Turn the real monitor back on and you're back on the normal screen. The virtual one also goes away when you disconnect.
+If the computer you share has its monitor switched off, just connect as usual.
 
-- **Windows**: tick **Keep this PC usable even when its monitor is off or unplugged** when you run setup.exe. If the app is already installed, just run setup.exe again. The first time, Windows asks whether to install this device software; click **Install**. This isn't available in the portable version or on ARM PCs.
+A computer that never has a monitor connected can use a virtual one. Connect and wait a few seconds: the virtual monitor is turned on, and that's what you see. It goes away when you disconnect.
+
+- **Windows**: tick **Install a virtual monitor driver** when you run setup.exe. If the app is already installed, just run setup.exe again. The first time, Windows asks whether to install this device software; click **Install**. This isn't available in the portable version or on ARM PCs.
 - **Mac**: nothing to install. It's meant for Macs that run without a screen, such as a Mac mini. A MacBook goes to sleep when you close the lid, so leave it open.
+
+If a Windows PC still shows no picture once its monitor is off, try the virtual monitor driver there too.
 
 ### If the text looks small
 
