@@ -44,10 +44,11 @@ If you only use it inside one home or office network, you can skip Tailscale and
 
 ### Installer
 
-Run setup.exe and follow along. You'll be asked about two options:
+Run setup.exe and follow along. You'll be asked about these options:
 
 - **Let other devices control this PC** (on by default): starts sharing when you sign in, and adds a firewall rule that only lets in connections from Tailscale and your local network. Turn it off if this PC will only connect out.
 - **Do not sleep while plugged in**: keeps the PC awake while you use it remotely.
+- **Install a virtual monitor driver**: for PCs that never have a monitor connected. You don't need it if the monitor is just switched off. See [Using a PC without a monitor](#using-a-pc-without-a-monitor) below.
 
 The first install creates an access key. You'll find it, with a copy button, on the **Share this device** tab.
 That's also where you can see who is connected and how well the picture is getting through.
@@ -188,6 +189,17 @@ You're no longer looking at a large screen squeezed into a small one, so text is
 There's nothing to turn on, as long as both devices run 0.7.2 or later. If the other screen is smaller, or has no resolution that fits, nothing changes.
 Rather keep the resolution as it is? Click the gear button at the top right of the dashboard and turn off **Choose the best resolution automatically**. Turning it off on either device is enough.
 
+### Using a PC without a monitor
+
+If the computer you share has its monitor switched off, just connect as usual.
+
+A computer that never has a monitor connected can use a virtual one. Connect and wait a few seconds: the virtual monitor is turned on, and that's what you see. It goes away when you disconnect.
+
+- **Windows**: tick **Install a virtual monitor driver** when you run setup.exe. If the app is already installed, just run setup.exe again. The first time, Windows asks whether to install this device software; click **Install**. This isn't available in the portable version or on ARM PCs.
+- **Mac**: nothing to install. It's meant for Macs that run without a screen, such as a Mac mini. A MacBook goes to sleep when you close the lid, so leave it open.
+
+If a Windows PC still shows no picture once its monitor is off, try the virtual monitor driver there too.
+
 ### If the text looks small
 
 The remote screen is scaled down to fit the window. If text feels small, go full screen, or raise **Settings → System → Display → Scale** on the remote Windows PC to 150% or more. Raising the scale helps the most.
@@ -229,7 +241,7 @@ Changes take effect when sharing restarts. Signing out and back in also works.
 - **Connection refused**: check that sharing is on at the other end, and that the address and port are right.
 - **Timed out**: make sure Tailscale is running on both devices. With the portable version, Windows Firewall may be blocking it.
 - **Authentication failed**: double-check the access key. After five wrong tries in a row, connections are blocked for a minute.
-- **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt.
+- **Black or frozen screen**: the other PC is probably locked, or showing a UAC prompt. If the window title says it has no monitor on, see [Using a PC without a monitor](#using-a-pc-without-a-monitor).
 - **The picture keeps freezing for a moment**: usually Wi-Fi dropping out briefly. Connecting even one of the two devices to the router with a cable helps a lot. The sharing log shows how much time was lost this way: look for `회선 멈춤` at the end of the `영상:` lines.
 - **Typing doesn't work in some windows**: those windows run as administrator. Using the installer on the shared PC fixes this.
 - **No sound**: if the window title says "Muted", press the **S** shortcut. Also check that both devices run 0.6.0 or later, and that a Mac sending sound is on macOS 13 or later.

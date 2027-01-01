@@ -1,5 +1,21 @@
 # 변경 내역 / Changelog
 
+## 0.8.0
+
+모니터가 꺼져 있거나 아예 없는 컴퓨터도 원격으로 쓸 수 있게 했습니다.
+
+- 윈도우 PC의 모니터 전원이 꺼져 있어도 화면이 그대로 나옵니다. 지금까지는 연결은 되는데 화면이 나오지 않을 때가 있었습니다. 따로 설정할 것은 없습니다.
+- 모니터를 아예 연결하지 않고 쓰는 컴퓨터에서는 연결해 있는 동안 가상 모니터를 켜서 보여 줍니다. 윈도우에서는 setup.exe를 실행할 때 "가상 모니터 드라이버 설치하기"를 골라 주세요. 맥에서는 따로 설치할 것이 없습니다.
+- 모니터가 없어서 화면을 보낼 수 없을 때는 원격 창 제목에 이유가 나옵니다.
+- 이전 버전과도 그대로 연결됩니다. 모니터가 없는 컴퓨터 쪽만 0.8.0으로 올리면 됩니다.
+
+You can now use a computer remotely even when its monitor is off, or when it has no monitor at all.
+
+- A Windows PC now shows its screen even when its monitor is switched off. Until now you could connect, but sometimes nothing showed up. There's nothing to set up.
+- On a computer that never has a monitor connected, a virtual one is turned on while you're connected. On Windows, tick "Install a virtual monitor driver" when you run setup.exe. On a Mac there's nothing to install.
+- If there's no monitor and the screen can't be sent, the title of the remote window now tells you why.
+- Still works with earlier versions. Only the computer without a monitor needs 0.8.0.
+
 ## 0.7.2
 
 맥을 공유할 때 느리고 불편했던 점들을 고치고, 멀리 있는 기기나 느린 회선으로 연결해도 화면이 부드럽게 움직이도록 다듬었습니다. 0.7.0과 0.7.1은 따로 공개하지 않아서, 0.6.1 뒤로 바뀐 것을 여기에 모두 적었습니다.

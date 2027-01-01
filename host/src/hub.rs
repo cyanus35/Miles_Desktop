@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use miles_common::{autofit, log, now_ms, presence};
 
+use crate::headless::{Due, Headless};
 use crate::platform::display::System;
+use crate::platform::virtual_monitor::Virtual;
 use crate::resolution::Resolution;
 use crate::session::Shared;
 
@@ -42,6 +44,7 @@ pub struct Hub {
     /// '최적 해상도 자동 선택' 설정이 켜져 있음
     pub auto_resolution: AtomicBool,
     resolution: Mutex<Resolution<System>>,
+    headless: Mutex<Headless<Virtual>>,
     /// 대기 포트를 열 수 없음 등 문제 설명 (없으면 빈 문자열)
     note: Mutex<String>,
     events: Mutex<VecDeque<(u64, &'static str, String)>>,
@@ -100,6 +103,10 @@ impl Hub {
 
     /// `sh` 의 기기 화면 크기에 맞게 모니터의 해상도를 바꾼다. (0, 0) 이면 원래대로. 반환: 바꿨는지
     pub fn fit_resolution(&self, sh: &Shared, monitor: &str, screen: (u16, u16), as_is: impl Fn(u32, u32) -> bool) -> bool {
+        // 맥의 가상 모니터는 해상도를 바꾸면 호스트가 끝날 때까지 뺄 수 없다
+        if cfg!(target_os = "macos") && self.virtual_monitor().as_deref() == Some(monitor) {
+            return false;
+        }
         let mut r = self.resolution.lock().unwrap();
         // 끝난 연결이 다음 연결에 맞춘 해상도를 되돌리지 않도록
         if sh.stop.load(Ordering::SeqCst) {
@@ -110,14 +117,53 @@ impl Hub {
         self.resolution_events(notes)
     }
 
-    /// 설정을 읽고, 연결이 끝났으면 바꿔 둔 해상도를 되돌린다 (주 루프가 계속 부른다)
-    pub fn check_resolution(&self) {
+    /// 꽂아 둔 가상 모니터의 이름
+    pub fn virtual_monitor(&self) -> Option<String> {
+        self.headless.lock().unwrap().plugged().map(str::to_string)
+    }
+
+    /// 모니터가 없어졌거나 돌아와서 가상 모니터를 꽂거나 뺄 때인지 (연결해 있는 동안 1초마다 부른다).
+    /// `drawn` = 모니터가 없는데도 오고 있는 화면의 크기
+    pub fn monitor_due(&self, drawn: Option<(u32, u32)>) -> Due {
+        self.headless.lock().unwrap().due(Instant::now(), drawn)
+    }
+
+    /// `sh` 의 기기에 맞는 가상 모니터를 꽂는다. 몇 초 걸린다
+    pub fn plug_in_monitor(&self, sh: &Shared) {
+        let exact = self.auto_resolution.load(Ordering::Relaxed);
+        let plugged = self.headless.lock().unwrap().plug_in(sh.screen(), exact);
+        match plugged {
+            Ok((w, h)) => self.event("res", format!("모니터가 없어서 가상 모니터를 켰습니다: {w}x{h}")),
+            Err(e) => self.event("error", format!("가상 모니터를 켜지 못했습니다: {e}")),
+        }
+    }
+
+    pub fn unplug_monitor(&self) {
+        self.headless.lock().unwrap().unplug();
+        self.event("res", "모니터가 다시 연결되어 가상 모니터를 껐습니다".into());
+    }
+
+    /// 모니터가 없어서 화면을 보내지 못했다. 윈도우에서는 가상 모니터를 설치하면 된다고 알려 준다
+    pub fn no_monitor(&self) {
+        if cfg!(windows) && !self.headless.lock().unwrap().ready() {
+            let why = "모니터가 꺼져 있거나 연결되어 있지 않아서 화면을 보내지 못했습니다";
+            self.event("error", format!("{why}. 설치 프로그램을 다시 실행해 가상 모니터를 설치하면 모니터 없이도 쓸 수 있습니다"));
+        }
+    }
+
+    /// 설정을 읽고, 연결이 끝났으면 바꿔 둔 해상도를 되돌리고 가상 모니터를 뺀다 (주 루프가 계속 부른다)
+    pub fn check_monitors(&self) {
         let Some(dir) = self.state_dir.get() else { return };
         self.auto_resolution.store(autofit::enabled(dir), Ordering::Relaxed);
         let active = self.holder().is_some();
         let off = self.disabled.load(Ordering::SeqCst);
         let notes = self.resolution.lock().unwrap().tick(Instant::now(), active, off);
         self.resolution_events(notes);
+        // 지금 꽂는 중이면 기다리지 않고 다음에 본다
+        let unplugged = self.headless.try_lock().is_ok_and(|mut h| h.tick(Instant::now(), active, off));
+        if unplugged {
+            self.event("res", "가상 모니터를 껐습니다".into());
+        }
     }
 
     fn resolution_events(&self, notes: Vec<String>) -> bool {

@@ -7,9 +7,10 @@
 ;  - C:\Program Files\Miles_Desktop 에 대시보드·공유·연결 프로그램을 설치
 ;  - (선택, 기본) install-autostart.ps1 로 공유 프로그램 자동 실행 + 방화벽 규칙 등록
 ;  - (선택) 전원 연결 시 절전 모드 끄기
+;  - (선택) 모니터를 연결하지 않고 쓰는 PC를 위한 가상 모니터 드라이버 등록 (virtual-monitor 폴더)
 ;  - 시작 메뉴·바탕화면 바로가기, '앱 및 기능' 의 제거 항목
 ; 업데이트: 같은 설치 프로그램의 새 버전을 실행하면 실행 중인 프로그램을 닫고 덮어쓴다 (접속 키·설정 유지).
-; 제거: 자동 실행·방화벽 규칙을 지우고 설치 폴더(접속 키 설정 파일 포함)를 지운다.
+; 제거: 자동 실행·방화벽 규칙·가상 모니터 드라이버를 지우고 설치 폴더(접속 키 설정 파일 포함)를 지운다.
 
 #ifndef AppVersion
   #error "AppVersion 을 넘겨 주세요: /DAppVersion=x.y.z"
@@ -78,6 +79,27 @@ russian.TaskNoSleep=Не переходить в спящий режим при 
 spanish.TaskNoSleep=No suspender mientras esté conectado a la corriente (para no cortar las sesiones remotas)
 german.TaskNoSleep=Im Netzbetrieb nicht in den Energiesparmodus wechseln (damit Fernsitzungen nicht abbrechen)
 french.TaskNoSleep=Ne pas mettre en veille sur secteur (pour ne pas interrompre les sessions à distance)
+english.TaskVirtualMonitor=Install a virtual monitor driver (for PCs that run without a monitor)
+korean.TaskVirtualMonitor=가상 모니터 드라이버 설치하기 (모니터를 연결하지 않고 쓰는 PC용)
+japanese.TaskVirtualMonitor=仮想モニターのドライバーをインストールする（モニターを接続せずに使う PC 向け）
+russian.TaskVirtualMonitor=Установить драйвер виртуального монитора (для ПК, работающих без монитора)
+spanish.TaskVirtualMonitor=Instalar un controlador de monitor virtual (para PC que funcionan sin monitor)
+german.TaskVirtualMonitor=Treiber für einen virtuellen Monitor installieren (für PCs, die ohne Monitor laufen)
+french.TaskVirtualMonitor=Installer un pilote de moniteur virtuel (pour les PC utilisés sans moniteur)
+english.StatusVirtualMonitor=Setting up the virtual monitor... (the screen may flicker for a moment)
+korean.StatusVirtualMonitor=가상 모니터를 준비하는 중... (화면이 잠깐 깜빡일 수 있습니다)
+japanese.StatusVirtualMonitor=仮想モニターを準備しています...（画面が一瞬ちらつくことがあります）
+russian.StatusVirtualMonitor=Настройка виртуального монитора... (экран может ненадолго мигнуть)
+spanish.StatusVirtualMonitor=Preparando el monitor virtual... (la pantalla puede parpadear un momento)
+german.StatusVirtualMonitor=Virtueller Monitor wird eingerichtet... (der Bildschirm kann kurz flackern)
+french.StatusVirtualMonitor=Préparation du moniteur virtuel... (l'écran peut clignoter un instant)
+english.VirtualMonitorFailed=The virtual monitor could not be set up. Everything else works as usual. To try again, run this installer once more.
+korean.VirtualMonitorFailed=가상 모니터를 준비하지 못했습니다. 다른 기능은 그대로 쓸 수 있습니다. 다시 해 보려면 이 설치 프로그램을 한 번 더 실행하세요.
+japanese.VirtualMonitorFailed=仮想モニターを準備できませんでした。ほかの機能はそのまま使えます。もう一度試すには、このインストーラーを再実行してください。
+russian.VirtualMonitorFailed=Не удалось настроить виртуальный монитор. Всё остальное работает как обычно. Чтобы попробовать снова, запустите этот установщик ещё раз.
+spanish.VirtualMonitorFailed=No se pudo preparar el monitor virtual. Todo lo demás funciona como siempre. Para volver a intentarlo, ejecute este instalador otra vez.
+german.VirtualMonitorFailed=Der virtuelle Monitor konnte nicht eingerichtet werden. Alles andere funktioniert wie gewohnt. Führen Sie dieses Installationsprogramm erneut aus, um es noch einmal zu versuchen.
+french.VirtualMonitorFailed=Le moniteur virtuel n'a pas pu être préparé. Tout le reste fonctionne comme d'habitude. Pour réessayer, relancez ce programme d'installation.
 english.StatusSharing=Registering the sharing service...
 korean.StatusSharing=공유 프로그램을 등록하는 중...
 japanese.StatusSharing=共有プログラムを登録しています...
@@ -96,6 +118,8 @@ french.GroupOptions=Options :
 [Tasks]
 Name: "sharing"; Description: "{cm:TaskSharing}"; GroupDescription: "{cm:GroupOptions}"
 Name: "nosleep"; Description: "{cm:TaskNoSleep}"; GroupDescription: "{cm:GroupOptions}"; Flags: unchecked
+; 드라이버가 x64 용이라 ARM PC 에서는 보이지 않는다
+Name: "virtualmonitor"; Description: "{cm:TaskVirtualMonitor}"; GroupDescription: "{cm:GroupOptions}"; Flags: unchecked; Check: not IsArm64
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
@@ -106,6 +130,7 @@ Source: "..\..\install-autostart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\uninstall-autostart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "virtual-monitor\MttVDD.*"; DestDir: "{app}\virtual-monitor"; Flags: ignoreversion; Tasks: virtualmonitor
 
 [InstallDelete]
 ; 예전 수동 설치(install-autostart.ps1)가 만든 사용자별 바로가기: 설치 프로그램이 만든 것과 겹치지 않게
@@ -130,6 +155,8 @@ Filename: "{app}\Miles_Desktop.exe"; Description: "{cm:LaunchProgram,Miles Deskt
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
   Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-autostart.ps1"""; \
   Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
+Filename: "{app}\Miles_Desktop_Host.exe"; Parameters: "--virtual-monitor remove"; \
+  Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RemoveVirtualMonitor"
 
 [UninstallDelete]
 ; 설치 뒤에 생긴 파일: 설정(접속 키), 로그, 자동 실행 래퍼
@@ -152,4 +179,36 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunning();
   Result := '';
+end;
+
+// 가상 모니터 드라이버를 등록한다. 고르지 않았으면 전에 등록해 둔 것을 지운다
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Host, Dir, Args, Why: String;
+  Code: Integer;
+  Output: TExecOutput;
+begin
+  if CurStep <> ssPostInstall then
+    exit;
+  Host := ExpandConstant('{app}\Miles_Desktop_Host.exe');
+  Dir := ExpandConstant('{app}\virtual-monitor');
+  if WizardIsTaskSelected('virtualmonitor') then
+  begin
+    WizardForm.StatusLabel.Caption := CustomMessage('StatusVirtualMonitor');
+    Args := '--virtual-monitor install';
+    if WizardSilent then
+      Args := Args + ' quiet';
+    if not ExecAndCaptureOutput(Host, Args, '', SW_HIDE, ewWaitUntilTerminated, Code, Output) or (Code <> 0) then
+    begin
+      Why := StringJoin(#13#10, Output.StdErr);
+      Log('virtual monitor: ' + IntToStr(Code) + ' ' + Why);
+      if not WizardSilent then
+        MsgBox(CustomMessage('VirtualMonitorFailed') + #13#10#13#10 + Why, mbInformation, MB_OK);
+    end;
+  end
+  else if DirExists(Dir) then
+  begin
+    Exec(Host, '--virtual-monitor remove', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    DelTree(Dir, True, True, True);
+  end;
 end;

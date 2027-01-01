@@ -20,6 +20,7 @@ use miles_common::secure::{Channel, SecureWriter};
 
 use crate::cursor::CursorCache;
 use crate::encoder::{EncodeSettings, RcMode, H264};
+use crate::headless::Due;
 use crate::hub::{Claim, Hub};
 use crate::platform::capture::{self, Capturer, Monitor, ANY_SIZE, PACED};
 use crate::platform::clipboard::Inbox;
@@ -48,6 +49,10 @@ impl HostSettings {
         Want { fps: self.encode.fps, downscale: self.downscale, screen }
     }
 }
+
+/// 화면을 보낼 수 없을 때 기기에 보내는 안내 (client/src/i18n.rs 와 panel/src/ui.html 에서 번역)
+const PLUGGING_IN: &str = "모니터가 꺼져 있거나 연결되어 있지 않아서 가상 모니터를 켜는 중입니다";
+const NO_MONITOR: &str = "모니터가 꺼져 있거나 연결되어 있지 않아서 화면을 보낼 수 없습니다 · 모니터를 켜면 이어집니다";
 
 /// 보내기 큐에 쌓아 둘 소리 패킷 수 (20ms 단위, 0.5초)
 const MAX_AUDIO_QUEUED: usize = 25;
@@ -132,7 +137,7 @@ impl Shared {
     }
 
     /// 기기의 화면 크기. 모르면 (0, 0)
-    fn screen(&self) -> (u16, u16) {
+    pub fn screen(&self) -> (u16, u16) {
         self.screen.lock().unwrap().unwrap_or_default()
     }
 
@@ -487,14 +492,20 @@ impl Pipeline {
 /// 보여 줄 모니터와 그 해상도
 struct Target {
     index: usize,
+    /// 다음에 화면을 열 때 이 이름의 모니터를 고른다 (없으면 주 모니터)
+    pick: Option<String>,
     /// 해상도를 맞춰 본 모니터와 기기의 화면 크기. 같은 조합은 한 번만 맞춘다
     /// (연결 중에 사용자가 해상도를 직접 바꾸면 그대로 두도록)
     fitted: Option<(usize, (u16, u16))>,
-    /// 해상도를 바꾼 시각
+    /// 해상도나 모니터를 바꾼 시각
     changed_at: Option<Instant>,
 }
 
 impl Target {
+    fn new(index: usize, pick: Option<String>) -> Target {
+        Target { index, pick, fitted: None, changed_at: None }
+    }
+
     /// 해상도를 맞출 기기의 화면 크기. 맞추지 않으면 (0, 0)
     fn screen(sh: &Shared, settings: &HostSettings, hub: &Hub) -> (u16, u16) {
         // 늘 절반으로 줄여 보내는 설정이면 해상도를 낮춰도 또렷해지지 않는다
@@ -507,13 +518,14 @@ impl Target {
     /// 모니터를 고르고, 필요하면 해상도를 기기에 맞춘다
     fn monitors(&mut self, sh: &Shared, settings: &HostSettings, hub: &Hub) -> Result<Vec<Monitor>, String> {
         let list = || match capture::enumerate_monitors() {
-            Ok(l) if l.is_empty() => {
-                Err("연결된 모니터가 없습니다 (모니터를 켜거나 HDMI 더미 플러그를 사용하세요)".to_string())
-            }
+            Ok(l) if l.is_empty() => Err(NO_MONITOR.to_string()),
             Ok(l) => Ok(l),
             Err(e) => Err(format!("모니터 열거 실패: {e}")),
         };
         let monitors = list()?;
+        if let Some(name) = self.pick.take() {
+            self.index = monitors.iter().position(|m| m.key() == name).unwrap_or(0);
+        }
         if self.index >= monitors.len() {
             self.index = 0;
         }
@@ -535,7 +547,7 @@ impl Target {
         Ok(monitors)
     }
 
-    /// 해상도를 바꾼 직후인지: 화면이 자리를 잡는 동안에는 캡처가 잠깐 실패할 수 있다
+    /// 해상도나 모니터를 바꾼 직후인지: 화면이 자리를 잡는 동안에는 캡처가 잠깐 실패할 수 있다
     fn settling(&self) -> bool {
         self.changed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(4))
     }
@@ -634,6 +646,28 @@ impl RareLog {
     }
 }
 
+/// 화면 대신 기기에 보여 주는 안내
+struct Notice<'a> {
+    sh: &'a Shared,
+    shown: Option<String>,
+}
+
+impl Notice<'_> {
+    fn show(&mut self, text: &str) {
+        if self.shown.as_deref() != Some(text) {
+            log!("{text}");
+            self.sh.send(HostMsg::Status { text: text.into() }.encode());
+            self.shown = Some(text.into());
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.shown.take().is_some() {
+            self.sh.send(HostMsg::Status { text: String::new() }.encode());
+        }
+    }
+}
+
 /// 화면이 멈춘 뒤 더 또렷하게 다듬어 보낼 프레임 수. 비트레이트를 낮췄으면 한 장에 담기는 것이 적으므로 더 여러 번 보낸다
 fn refine_frames(kbps: u32, max_kbps: u32) -> u32 {
     (2 * max_kbps / kbps.max(1)).clamp(2, 10)
@@ -655,11 +689,14 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
         *sh.rate.lock().unwrap() = Some(Bitrate::new(max_kbps, settings.encode.fps));
     }
 
-    let mut target = Target { index: settings.monitor, fitted: None, changed_at: None };
+    let mut target = Target::new(settings.monitor, hub.virtual_monitor());
     let mut pipe: Option<Pipeline> = None;
     let mut cursors = CursorCache::default();
     let mut cursor_visible: Option<bool> = None;
-    let mut last_error: Option<String> = None;
+    let mut notice = Notice { sh: &sh, shown: None };
+    let mut monitor_check = Instant::now();
+    let mut reopened = false;
+    let mut told = false;
     let mut rare = RareLog::default();
     let mut report = Report::new(start);
     let mut seq: u32 = 0;
@@ -684,6 +721,35 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
             target.index += 1;
             pipe = None;
         }
+        // 모니터가 없어졌거나 돌아왔는지
+        if Instant::now() >= monitor_check {
+            let drawn = pipe.as_mut().and_then(|p| p.cap.draw_alone());
+            let due = hub.monitor_due(drawn);
+            match due {
+                Due::PlugIn => {
+                    notice.show(PLUGGING_IN);
+                    hub.plug_in_monitor(&sh);
+                }
+                Due::Unplug => hub.unplug_monitor(),
+                // 다시 열어 보고, 그래도 그림이 오지 않으면 알린다
+                Due::Stuck if !reopened => pipe = None,
+                Due::Stuck if !pipe.as_ref().is_some_and(|p| p.cap.has_image()) => {
+                    notice.show(NO_MONITOR);
+                    if !told {
+                        hub.no_monitor();
+                        told = true;
+                    }
+                }
+                Due::Stuck | Due::Nothing => {}
+            }
+            if matches!(due, Due::PlugIn | Due::Unplug) {
+                target = Target::new(settings.monitor, hub.virtual_monitor());
+                target.changed_at = Some(Instant::now());
+                pipe = None;
+            }
+            reopened = due == Due::Stuck;
+            monitor_check = Instant::now() + Duration::from_secs(1);
+        }
         // 기기의 창이 다른 모니터로 옮겨 갔거나 설정을 켜고 끔
         if target.fitted.is_some_and(|(_, screen)| screen != Target::screen(&sh, &settings, &hub))
             || pipe.as_ref().is_some_and(|p| p.outdated(&sh))
@@ -695,20 +761,13 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
                 Ok(p) => {
                     pipe = Some(p);
                     sh.want_key.store(true, Ordering::Relaxed);
-                    if last_error.take().is_some() {
-                        sh.send(HostMsg::Status { text: String::new() }.encode());
-                    }
                 }
                 Err(_) if target.settling() => {
                     std::thread::sleep(Duration::from_millis(200));
                     continue;
                 }
                 Err(e) => {
-                    if last_error.as_deref() != Some(e.as_str()) {
-                        log!("{e}");
-                        sh.send(HostMsg::Status { text: e.clone() }.encode());
-                        last_error = Some(e);
-                    }
+                    notice.show(&e);
                     std::thread::sleep(Duration::from_millis(500));
                     continue;
                 }
@@ -780,7 +839,11 @@ fn video_loop(sh: Arc<Shared>, settings: HostSettings, hub: Arc<Hub>) {
 
         // 인코딩 여부 결정
         let now = Instant::now();
-        if !p.cap.has_image() || !sh.wait_for_ack(max_inflight, Duration::ZERO) {
+        if !p.cap.has_image() {
+            continue;
+        }
+        notice.clear();
+        if !sh.wait_for_ack(max_inflight, Duration::ZERO) {
             continue;
         }
         let dirty = p.cap.has_dirty();

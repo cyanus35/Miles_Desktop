@@ -626,6 +626,11 @@ impl Capturer {
         pixels(self.monitor.id) != self.pixels || unsafe { CGDisplayBounds(self.monitor.id) } != self.monitor.points
     }
 
+    /// 맥은 모니터가 없으면 그릴 화면도 없다 (윈도우에서는 그래도 그리게 할 수 있다)
+    pub fn draw_alone(&mut self) -> Option<(u32, u32)> {
+        None
+    }
+
     pub fn has_image(&self) -> bool {
         self.latest.is_some()
     }

@@ -4,3 +4,4 @@
 *.iss text eol=crlf
 *.ico binary
 *.icns binary
+packaging/windows/virtual-monitor/MttVDD.* binary

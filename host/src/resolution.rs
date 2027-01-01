@@ -17,7 +17,7 @@ const GRACE: Duration = Duration::from_secs(5);
 /// 기기 화면에 꽉 찰 때의 확대 배율이 이보다 크면 알맞은 해상도로 보지 않는다
 const MAX_ZOOM: f64 = 1.02;
 /// 바탕 화면이 이보다 좁아지면 쓰기 불편하다 (긴 쪽, 짧은 쪽)
-const MIN_DESKTOP: (u32, u32) = (1024, 640);
+pub const MIN_DESKTOP: (u32, u32) = (1024, 640);
 
 /// 모니터의 화면 모드
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

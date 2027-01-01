@@ -6,6 +6,10 @@
 //!   Miles_Desktop_Host --new-key       새 접속 키를 만들어 설정 파일에 저장
 //!   Miles_Desktop_Host --bench         캡처/인코딩 성능 측정 (Windows)
 //!   Miles_Desktop_Host --config PATH   다른 설정 파일 사용
+//!
+//! 설치 프로그램이 부르는 명령 (Windows, 관리자 권한):
+//!   Miles_Desktop_Host --virtual-monitor install [quiet]   가상 모니터 드라이버 등록
+//!   Miles_Desktop_Host --virtual-monitor remove            지우기
 
 mod audio;
 #[cfg(windows)]
@@ -14,6 +18,7 @@ mod bench;
 mod convert;
 mod cursor;
 mod encoder;
+mod headless;
 mod hub;
 #[cfg(windows)]
 mod oh264;
@@ -204,6 +209,20 @@ windows_shortcuts = true
             print_help();
             return;
         }
+        #[cfg(windows)]
+        if let Some(i) = args.iter().position(|a| a == "--virtual-monitor") {
+            use crate::platform::virtual_monitor::{install, remove};
+            let done = match args.get(i + 1).map(String::as_str) {
+                Some("install") => install(args.iter().any(|a| a == "quiet")),
+                Some("remove") => remove(),
+                _ => Err("--virtual-monitor install | remove".into()),
+            };
+            if let Err(e) = done {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         let config_path = args
             .iter()
             .position(|a| a == "--config")
@@ -368,7 +387,7 @@ windows_shortcuts = true
                     hub.event("off", "꺼짐: 접속을 받지 않습니다".into());
                 }
             }
-            hub.check_resolution();
+            hub.check_monitors();
             if disabled == Some(true) {
                 std::thread::sleep(Duration::from_millis(400));
                 continue;

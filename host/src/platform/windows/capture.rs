@@ -6,10 +6,13 @@
 
 use std::mem::size_of;
 
+use miles_common::log;
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, RECT};
 
+use super::keep_drawing::KeepDrawing;
 use super::turn::Turn;
+use super::virtual_monitor;
 use crate::convert::{self, Rect, I420};
 use crate::size::Want;
 use crate::types::{CaptureError, FrameEvent, IRect};
@@ -28,6 +31,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
     DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
 };
+use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE};
 
 #[derive(Clone)]
 pub struct Monitor {
@@ -112,10 +116,40 @@ pub fn open(m: &Monitor, want: &Want) -> Result<Capturer, String> {
     let (w, h) = want.frame((c.width, c.height), ANY_SIZE);
     c.scale = if w * 2 <= c.width { 2 } else { 1 };
     c.picture = I420::new(w as usize, h as usize);
+    c.draw_alone();
     Ok(c)
 }
 
+/// `adapter` 에서 쓸 Direct3D 장치
+pub fn device(adapter: &IDXGIAdapter1) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut ctx: Option<ID3D11DeviceContext> = None;
+    let levels: [D3D_FEATURE_LEVEL; 4] =
+        [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+    let adapter: IDXGIAdapter = adapter.cast()?;
+    unsafe {
+        D3D11CreateDevice(
+            &adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut ctx),
+        )?;
+    }
+    let device = device.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+    let ctx = ctx.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+    Ok((device, ctx))
+}
+
 pub struct Capturer {
+    monitor: Monitor,
+    /// 모니터가 없어졌는지와, 그래도 윈도우가 계속 그리게 하는 것
+    gone: bool,
+    keep: Option<KeepDrawing>,
     _device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
@@ -143,26 +177,7 @@ impl Capturer {
     }
 
     fn create(m: &Monitor) -> windows::core::Result<Self> {
-        let mut device: Option<ID3D11Device> = None;
-        let mut ctx: Option<ID3D11DeviceContext> = None;
-        let levels: [D3D_FEATURE_LEVEL; 4] =
-            [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
-        let adapter: IDXGIAdapter = m.adapter.cast()?;
-        unsafe {
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&levels),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut ctx),
-            )?;
-        }
-        let device = device.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
-        let ctx = ctx.ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?;
+        let (device, ctx) = device(&m.adapter)?;
         let dup = unsafe { m.output.DuplicateOutput(&device)? };
         let desc = unsafe { dup.GetDesc() };
         let turn = Turn::new(desc.Rotation);
@@ -171,6 +186,9 @@ impl Capturer {
             _ => (m.rect.width().max(0) as u32, m.rect.height().max(0) as u32),
         };
         Ok(Capturer {
+            monitor: m.clone(),
+            gone: false,
+            keep: None,
             _device: device,
             ctx,
             dup,
@@ -188,6 +206,34 @@ impl Capturer {
             rect_buf: Vec::new(),
             shape_buf: Vec::new(),
         })
+    }
+
+    /// 모니터가 없어지면 윈도우가 그리기를 멈추므로 계속 그리게 한다 (화면을 열 때와 그 뒤로 1초마다 부른다).
+    /// 반환: 모니터가 없는데도 오고 있는 화면의 크기
+    pub fn draw_alone(&mut self) -> Option<(u32, u32)> {
+        let gone = virtual_monitor::gone(&self.monitor.name);
+        if gone != self.gone {
+            self.gone = gone;
+            self.keep = None;
+            if gone {
+                match KeepDrawing::new(&self.monitor) {
+                    Ok(k) => {
+                        log!("모니터가 없지만 윈도우가 화면을 계속 그리게 했습니다");
+                        self.keep = Some(k);
+                    }
+                    Err(e) => log!("모니터가 없어서 윈도우가 화면을 그리지 않습니다: {e}"),
+                }
+                // 지금 있는 그림은 모니터가 있을 때의 것이다
+                self.latest = None;
+            }
+        }
+        self.keep.as_ref()?;
+        if !self.has_image() {
+            // 바뀐 곳이 없으면 그림이 오지 않으므로 모든 창을 한 번 다시 그리게 한다
+            let _ = unsafe { RedrawWindow(None, None, None, RDW_INVALIDATE | RDW_ALLCHILDREN) };
+            return None;
+        }
+        Some((self.width, self.height))
     }
 
     pub fn has_image(&self) -> bool {

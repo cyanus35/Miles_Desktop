@@ -5,8 +5,10 @@ pub mod capture;
 pub mod clipboard;
 pub mod display;
 pub mod input;
+mod keep_drawing;
 mod pointer;
 pub mod sys;
 mod turn;
+pub mod virtual_monitor;
 
 pub use crate::oh264::H264;
